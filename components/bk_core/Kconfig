@@ -1,0 +1,9 @@
+menu "BK ESP wheel lock"
+    config BK_BLE_DEVELOPMENT_MODE
+        bool "Allow unpaired BLE tests using simulated data"
+        default n
+        help
+            Test only. No real actuators, Keyless, bonding or personal records.
+            When disabled, only ping and get_info are available until owner
+            authentication is implemented.
+endmenu

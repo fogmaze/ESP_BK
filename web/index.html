@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BK_ESP · 電子車輪鎖</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="bt" viewBox="0 0 24 24"><path d="m5 5 14 14-7 4V1l7 5L5 19"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
+    <symbol id="unlock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 10v4m-18-4v4m4-4v4"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="m3 3 18 9-18 9 3-9zM6 12h14"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="11" fill="#1461ee"/>
+        <path d="M20 7a11 11 0 1 0 8.7 14M28 15l-4-6" stroke="white" fill="none" stroke-width="3.5"/>
+        <path d="M14 16a4 4 0 0 1 8 0v6h-8z" fill="white"/></svg>
+        BK_ESP<span>電子車輪鎖</span>
+      </div>
+      <div class="actions">
+        <span class="dot" id="connection" role="status">未連線</span>
+        <button id="connect" class="primary"><svg><use href="#bt"/></svg><span>連接裝置</span></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="headline">
+      <h1>裝置總覽</h1>
+      <span id="mode" hidden></span>
+      <div class="actions">
+        <button id="preview"><svg><use href="#play"/></svg><span>離線預覽</span></button>
+        <button id="refreshBtn" aria-label="重新取得狀態" title="重新取得狀態" disabled><svg><use href="#refresh"/></svg></button>
+      </div>
+    </div>
+    <div id="notice" role="alert" hidden></div>
+    <div class="overview">
+      <section class="lock card">
+        <div class="dial" aria-hidden="true">
+          <svg viewBox="0 0 240 240">
+            <circle r="113" cx="120" cy="120" stroke="#6d89aa" stroke-dasharray="1 5" stroke-width="6" pathLength="540"/>
+            <circle r="96" cx="120" cy="120" stroke="#344969" stroke-width="8"/>
+            <circle id="arc" r="96" cx="120" cy="120" stroke="currentColor" stroke-width="8" stroke-linecap="round"
+                    pathLength="100" stroke-dasharray="100" transform="rotate(-90 120 120)"/>
+            <circle r="80" cx="120" cy="120" stroke="#365677"/>
+            <g stroke="#f1f8ff" stroke-width="6" stroke-linecap="round">
+              <path id="shackle" d="M99 111V97a21 21 0 0 1 42 0v14"/>
+              <rect x="87" y="111" width="66" height="50" rx="12" fill="#162d50"/>
+              <path stroke="currentColor" d="M120 132v10"/><circle cx="120" cy="131" r="2" stroke="currentColor"/>
+            </g>
+          </svg>
+        </div>
+        <div class="lock-copy">
+          <span class="small">鎖具狀態</span>
+          <h2 id="lockState" aria-live="polite">等待連線</h2>
+          <p id="hint">連接 BK_ESP 或使用離線預覽</p>
+          <button id="unlockBtn" disabled><svg><use href="#unlock"/></svg><span>模擬開鎖</span></button>
+        </div>
+      </section>
+      <section class="card info">
+        <h2><svg><use href="#battery"/></svg>電池與裝置<span id="power">—</span></h2>
+        <div class="battery"><strong id="percent">—</strong><span>%</span><span id="voltage">— V</span></div>
+        <div class="track"><div id="charge"></div></div>
+        <dl>
+          <div><dt>電量分級</dt><dd id="grade">—</dd></div>
+          <div><dt>Keyless</dt><dd id="keyless">—</dd></div>
+          <div><dt>連線加密</dt><dd id="encrypted">—</dd></div>
+          <div><dt>設備綁定</dt><dd id="bonded">—</dd></div>
+          <div><dt>身分驗證</dt><dd id="auth">—</dd></div>
+          <div><dt>韌體版本</dt><dd id="version">—</dd></div>
+        </dl>
+      </section>
+    </div>
+    <section class="card signals">
+      <h2><svg><use href="#pulse"/></svg>硬體訊號<span id="revision">REV —</span></h2>
+      <div id="signals"></div>
+      <div id="faults" hidden></div>
+    </section>
+    <section class="card console">
+      <div class="console-head">
+        <h2><svg><use href="#terminal"/></svg>通訊終端</h2>
+        <span id="rtt"></span>
+        <button id="ping" disabled>Ping</button>
+        <button id="clear">清除</button>
+      </div>
+      <div id="log" tabindex="0" aria-label="BLE 收發紀錄" role="log"></div>
+      <form id="command">
+        <span aria-hidden="true">❯</span>
+        <input id="json" aria-label="JSON 指令，自動加入 id" autocomplete="off" spellcheck="false"
+               placeholder='{"cmd":"get_battery"}' maxlength="512" disabled>
+        <button class="primary" id="sendBtn" disabled><svg><use href="#send"/></svg>送出</button>
+      </form>
+    </section>
+    <footer>BK_ESP <span>·</span> BLE UART <span>·</span> JSON Lines</footer>
+  </main>
+</body>
+</html>
