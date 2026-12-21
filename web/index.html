@@ -81,11 +81,14 @@
             <option value="open">開鎖端（可往上鎖方向）</option>
             <option value="closed">閉鎖端（可往開鎖方向）</option>
           </select>
-          <label for="demoCode">展示碼</label>
-          <input id="demoCode" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required placeholder="輸入 8 位數字" autocomplete="off">
           <button class="primary" id="enableBtn">啟用實體控制</button>
         </form>
-        <p id="enabledNote" hidden>控制已啟用，請逐趟確認位置。停止、斷線或 5 分鐘後須重新輸入展示碼。</p>
+        <p id="enabledNote" hidden>控制已啟用，請逐趟確認位置。停止、斷線或 5 分鐘後須重新確認起點。</p>
+        <button id="ledBtn" type="button" disabled aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14M7 18v-6a5 5 0 0 1 10 0v6M12 2v2M3 6l2 2m16-2-2 2M4 21h16"/></svg>
+          <span>開啟警示 LED</span>
+        </button>
+        <p id="ledHint" role="status"></p>
       </section>
       <section class="card info" id="deviceInfo">
         <h2><svg><use href="#battery"/></svg>電池與裝置<span id="power">—</span></h2>

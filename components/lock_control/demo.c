@@ -1,26 +1,23 @@
 #if defined(BK_PHYSICAL_DEMO) || !defined(ESP_PLATFORM)
-#ifdef BK_PHYSICAL_DEMO
-#include "demo_pin.h"
-#endif
 #include "demo.h"
 #include "n20.h"
 #include <stdio.h>
 #include <string.h>
 
-enum { LINK_MS=1200, SESSION_MS=300000, RELEASE_MS=400 };
+enum { LINK_MS=1200, SESSION_MS=300000, RELEASE_MS=400, WARNING_MS=10000 };
 typedef struct {
     enum position raw, side, target;
     int motor;
     bool enabled, leaving, verifying, pulse;
     int64_t changed, started, contact, heartbeat, expires;
-    int64_t retry_after;
-    unsigned failures;
+    int64_t led_until;
     const char *fault;
 } demo_t;
 
 static void disable(demo_t *d, const char *reason)
 {
     d->motor = 0;
+    d->led_until = 0;
     d->enabled = d->leaving = d->verifying = false;
     d->side = UNKNOWN;
     if (reason && !d->fault) d->fault = reason;
@@ -28,28 +25,20 @@ static void disable(demo_t *d, const char *reason)
 
 static void expire(demo_t *d, int64_t now)
 {
+    if (now >= d->led_until) d->led_until = 0;
     if (d->enabled && (now >= d->heartbeat || now >= d->expires))
         disable(d, "session_expired");
 }
 
-// The code is supplied at build time, never served by the web app.
 static const char *enable(demo_t *d, const char *topic, int64_t now)
 {
-    if (now < d->retry_after) return "try_later";
     if (d->motor || d->verifying || d->enabled) return "busy";
-    enum position side = !strcmp(topic, "open_" BK_DEMO_PIN) ? OPEN :
-                         !strcmp(topic, "closed_" BK_DEMO_PIN) ? CLOSED : UNKNOWN;
-    if (side == UNKNOWN) {
-        if (++d->failures >= 5) {
-            d->failures = 0;
-            d->retry_after = now + 60000;
-        }
-        return "invalid_code";
-    }
+    enum position side = !strcmp(topic, "open") ? OPEN :
+                         !strcmp(topic, "closed") ? CLOSED : UNKNOWN;
+    if (side == UNKNOWN) return "invalid_origin";
     if (d->raw == INVALID || d->raw == UNKNOWN || now - d->changed < DEBOUNCE_MS)
         return "check_limits";
     if (d->raw != CLEAR && d->raw != side) return "origin_mismatch";
-    d->failures = 0;
     d->fault = NULL;
     d->side = side;
     d->enabled = true;
@@ -71,6 +60,10 @@ static const char *remote(demo_t *d, const char *cmd, const char *topic, int64_t
         return NULL;
     }
     if (!d->enabled) return "local_confirmation_required";
+    if (!strcmp(cmd,"demo_led_on") || !strcmp(cmd,"demo_led_off")) {
+        d->led_until = !strcmp(cmd,"demo_led_on") ? now + WARNING_MS : 0;
+        return NULL;
+    }
     if (d->motor || d->verifying) return "busy";
     if (strcmp(cmd,"demo_forward") && strcmp(cmd,"demo_reverse")) return "unknown_command";
     bool forward = !strcmp(cmd,"demo_forward");
@@ -126,6 +119,8 @@ static void sample(demo_t *d, enum position raw, int64_t now)
 
 #ifdef BK_PHYSICAL_DEMO
 #include "esp_timer.h"
+#include "board_pins.h"
+#include "driver/gpio.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -152,11 +147,11 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     if (err) return err;
     snprintf(data, capacity,
         "{\"enabled\":%s,\"motor\":%d,\"checking\":%s,\"side\":\"%s\","
-        "\"limit_open\":%s,\"limit_closed\":%s,\"fault\":\"%s\"}",
+        "\"limit_open\":%s,\"limit_closed\":%s,\"warning_led\":%s,\"fault\":\"%s\"}",
         s.enabled ? "true":"false", s.motor, s.verifying ? "true":"false",
         s.side == OPEN ? "open" : s.side == CLOSED ? "closed" : "unknown",
         s.raw & OPEN ? "true":"false", s.raw & CLOSED ? "true":"false",
-        s.fault ? s.fault : "");
+        s.led_until ? "true":"false", s.fault ? s.fault : "");
     return NULL;
 }
 
@@ -170,20 +165,33 @@ static void control_demo(void *unused)
     };
     ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 1000));
+    bool led = false;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         portENTER_CRITICAL(&mux);
         sample(&demo, n20_read(), esp_timer_get_time()/1000);
         int motor = demo.motor;
+        bool light = demo.led_until != 0;
         portEXIT_CRITICAL(&mux);
         n20_drive(motor);
+        if (light != led) {
+            ESP_ERROR_CHECK(gpio_set_level(BK_WARNING_LED, light));
+            led = light;
+        }
     }
 }
 
 void demo_start(void)
 {
     n20_init();
-    puts("N20 BLE BENCH ONLY. Wheel isolated, latch disengaged. Web code required.");
+    ESP_ERROR_CHECK(gpio_set_level(BK_WARNING_LED, 0));
+    gpio_config_t led = {
+        .pin_bit_mask = 1ULL << BK_WARNING_LED,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE
+    };
+    ESP_ERROR_CHECK(gpio_config(&led));
+    puts("N20 BLE BENCH ONLY. Wheel isolated, latch disengaged. Confirm starting side before enabling.");
     ESP_ERROR_CHECK(xTaskCreate(control_demo, "demo_motor", 4096, NULL, 10, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 #endif

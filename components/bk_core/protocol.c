@@ -116,11 +116,12 @@ static void dispatch(bk_session_t *s, uint64_t now, bk_emit_fn emit)
         if (*r.topic && strcmp(r.cmd, "demo_enable")) {
             bk_error(emit, r.id, "invalid_topic");
         } else if (!strcmp(r.cmd, "get_info")) {
-            bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"n20-demo-1\","
+            bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"n20-demo-3\","
                     "\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
                     "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
         } else if (!strcmp(r.cmd, "demo_enable") || !strcmp(r.cmd, "demo_state") || !strcmp(r.cmd, "demo_forward") ||
-                   !strcmp(r.cmd, "demo_reverse") || !strcmp(r.cmd, "demo_stop")) {
+                   !strcmp(r.cmd, "demo_reverse") || !strcmp(r.cmd, "demo_stop") ||
+                   !strcmp(r.cmd, "demo_led_on") || !strcmp(r.cmd, "demo_led_off")) {
             char data[256];
             const char *error = s->demo(r.cmd, r.topic, data, sizeof(data));
             if (error) bk_error(emit, r.id, error);

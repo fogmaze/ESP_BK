@@ -1,5 +1,4 @@
 #include <assert.h>
-#define BK_DEMO_PIN "12345678"
 #include "../../components/lock_control/demo.c"
 #include "bk_protocol.h"
 
@@ -30,7 +29,7 @@ static void start(enum position raw)
 {
     d = (demo_t){.raw=UNKNOWN,.side=UNKNOWN};
     sample(&d,raw,0);
-    assert(!remote(&d,"demo_enable","open_12345678",25));
+    assert(!remote(&d,"demo_enable","open",25));
     assert(!d.motor && d.enabled);
     assert(!remote(&d,"demo_forward","",30));
     assert(d.motor == 1);
@@ -41,18 +40,45 @@ int main(void)
     bk_session_t s;
     bk_session_reset(&s);
     s.demo = handle;
-    sample(&d,CLEAR,0);
+    sample(&d,CLOSED,0);
+    assert(!strcmp(remote(&d,"demo_enable","",25),"invalid_origin"));
+    assert(!strcmp(remote(&d,"demo_enable","open",25),"origin_mismatch"));
+    assert(!remote(&d,"demo_enable","closed",25) && !d.motor);
+    assert(!remote(&d,"demo_reverse","",30) && d.motor == -1);
+    remote(&d,"demo_stop","",35);
+    sample(&d,CLEAR,40);
     now = 100;
     send(&s,"{\"cmd\":\"get_info\",\"id\":1}\n","\"bench\"");
     send(&s,"{\"cmd\":\"demo_forward\",\"id\":2}\n","local_confirmation_required");
-    send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"open_00000000\",\"id\":3}\n","invalid_code");
-    send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"open_12345678\",\"id\":4}\n","\"ok\":true");
+    send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"unknown\",\"id\":3}\n","invalid_origin");
+    send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"open\",\"id\":4}\n","\"ok\":true");
     send(&s,"{\"cmd\":\"demo_forward\",\"id\":5}\n","\"ok\":true");
     assert(d.motor == 1);
     send(&s,"{\"cmd\":\"demo_stop\",\"id\":5}\n","\"ok\":true");
     assert(!d.motor && !d.enabled);
     send(&s,"{\"cmd\":\"demo_forward\",\"id\":5}\n","duplicate_id");
     send(&s,"{\"cmd\":\"unlock\",\"id\":6}\n","unknown_command");
+    send(&s,"{\"cmd\":\"demo_led_on\",\"id\":7}\n","local_confirmation_required");
+    send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"open\",\"id\":8}\n","\"ok\":true");
+    send(&s,"{\"cmd\":\"demo_led_on\",\"id\":9}\n","\"ok\":true");
+    assert(d.led_until == 10100 && !d.motor);
+    for (int t=1000; t<=10000; t+=1000) remote(&d,"demo_state","",t);
+    sample(&d,CLEAR,10099);
+    assert(d.led_until);
+    sample(&d,CLEAR,10100);
+    assert(!d.led_until && d.enabled);
+    now = 10200;
+    send(&s,"{\"cmd\":\"demo_led_on\",\"id\":10}\n","\"ok\":true");
+    send(&s,"{\"cmd\":\"demo_led_off\",\"id\":11}\n","\"ok\":true");
+    assert(!d.led_until && d.enabled);
+    start(CLEAR);
+    assert(!remote(&d,"demo_led_on","",40) && d.motor == 1 && d.started == 30);
+    remote(&d,"demo_stop","",50);
+    assert(!d.led_until && !d.motor);
+    start(CLEAR);
+    remote(&d,"demo_led_on","",40);
+    sample(&d,CLEAR,1225);
+    assert(!d.enabled && !d.led_until);
     start(OPEN);
     sample(&d,OPEN,40);
     sample(&d,CLEAR,60);

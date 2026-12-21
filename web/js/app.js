@@ -71,9 +71,18 @@ function buttons() {
     el('demoPanel').hidden = !bench;
     el('deviceInfo').hidden = bench;
     el('stopBtn').hidden = !bench;
+    const ledAvailable = typeof d?.warning_led === 'boolean';
+    el('ledBtn').disabled = !bench || !ledAvailable || !d.enabled || !!current?.acting;
+    el('ledBtn').setAttribute('aria-pressed', String(!!d?.warning_led));
+    el('ledBtn').querySelector('span').textContent = d?.warning_led ? '關閉警示 LED' : '開啟警示 LED';
+    const ledHint = !d ? '' : !ledAvailable ? '請更新至 n20-demo-3 韌體' :
+        d.warning_led ? '已開啟，10 秒後自動熄滅' : '已關閉，每次點亮 10 秒';
+    if (el('ledHint').textContent !== ledHint) label('ledHint', ledHint);
+    const legacy = bench && ['n20-demo-1','n20-demo-2'].includes(current.info.firmware_version);
+    el('enableBtn').textContent = legacy ? '請先燒錄 n20-demo-3 韌體' : '啟用實體控制';
     el('demoForm').hidden = !!d?.enabled;
     el('enabledNote').hidden = !d?.enabled;
-    el('enableBtn').disabled = !d || !!current?.acting;
+    el('enableBtn').disabled = legacy || !d || !!current?.acting;
     el('refreshBtn').hidden = bench;
     const simulated = development && !pendingAction && !current.state.missing;
     const phase = current?.state.data?.lock?.state;
@@ -232,7 +241,7 @@ function showDemo(client, d) {
     label('revision','N20 · BLE');
     label('lockState', d.fault ? '已停機' : !d.enabled ? '等待確認' : d.checking ? '確認端點' :
         d.motor > 0 ? '上鎖中' : d.motor < 0 ? '開鎖中' : d.side === 'open' ? '開鎖端' : '閉鎖端');
-    label('hint', d.fault ? '請排除異常後重新確認起點' : !d.enabled ? '請確認起點並輸入展示碼' :
+    label('hint', d.fault ? '請排除異常後重新確認起點' : !d.enabled ? '請確認起點並啟用實體控制' :
         d.motor ? '觸底即停，最長 3.5 秒' : '卡榫未連動，請目視確認位置');
 }
 
@@ -268,11 +277,10 @@ async function demoAction(cmd, topic) {
 }
 el('demoForm').onsubmit = event => {
     event.preventDefault();
-    const topic = el('startSide').value + '_' + el('demoCode').value;
-    el('demoCode').value = '';
-    demoAction('demo_enable', topic);
+    demoAction('demo_enable', el('startSide').value);
 };
 el('stopBtn').onclick = () => demoAction('demo_stop');
+el('ledBtn').onclick = () => demoAction(current.demo.warning_led ? 'demo_led_off' : 'demo_led_on');
 el('unlockBtn').onclick = () => isBench() ? demoAction('demo_reverse') : run({cmd:'unlock'});
 el('lockBtn').onclick = () => isBench() ? demoAction('demo_forward') : run({cmd:'simulate_lock'});
 document.addEventListener('visibilitychange', () => {

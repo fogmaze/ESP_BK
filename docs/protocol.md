@@ -12,12 +12,13 @@
 
 | 指令 | 功能 |
 | --- | --- |
-| `demo_enable` | `topic` 為目視起點 open 或 closed，接底線及八位數展示碼。僅在機構靜止且端點相容時開放 5 分鐘。錯誤 5 次暫停接受展示碼 60 秒。 |
+| **demo_enable** | n20-demo-3 的 topic 僅接受目視確認的起點 open 或 closed。僅在機構靜止且端點相容時開放 5 分鐘，起點格式錯誤回傳 invalid_origin。 |
 | `demo_state` | 查詢並維持連線，網頁在每次回應後等待 180 ms 再查詢。 |
 | `demo_forward`、`demo_reverse` | 確認方向後開始一趟，回應不表示已到位。拒絕動作中重入。 |
-| `demo_stop` | 停止驅動並撤銷許可，無須展示碼。 |
+| `demo_led_on`、`demo_led_off` | n20-demo-2 起，已啟用展示時點亮 D13 十秒或立即關閉。再次開啟會重新計時。 |
+| `demo_stop` | 停止驅動、熄燈並撤銷許可。 |
 
-回應 data 包含 `enabled`、`motor`（1、0、-1）、`checking`、`side`、`limit_open`、`limit_closed`、`fault`。side 為操作員指定起點或最近確認的端點，無法證明卡榫位置。頁面不保存展示碼。BLE 無配對及鏈路加密，展示碼會透過 BLE 明文傳輸，只用於受控展示。
+回應 data 包含 `enabled`、`motor`（1、0、-1）、`checking`、`side`、`limit_open`、`limit_closed`、`warning_led`（新版布林輸出狀態）、`fault`。side 為操作員指定起點或最近確認的端點，無法證明卡榫位置。BLE 無配對、身分驗證及鏈路加密。任何連線者均可啟用控制，僅限受控展示。
 
 ## 連線與授權
 

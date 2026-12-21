@@ -1,8 +1,8 @@
 const encoder = new TextEncoder();
 const errors = {
-    invalid_code:'展示碼錯誤', try_later:'嘗試次數過多，請等一分鐘',
+    invalid_origin:'請選擇齒條起點',
     check_limits:'請檢查端點按鈕', origin_mismatch:'起點與端點訊號不符',
-    local_confirmation_required:'請重新確認起點並輸入展示碼',
+    local_confirmation_required:'請重新確認起點並啟用實體控制',
     mode_restricted: '開發模式未開放此操作', authentication_required: '請先驗證擁有者',
     unknown_command: '未知指令', invalid_request: '請求格式錯誤', invalid_topic: '訂閱主題錯誤',
     busy: '動作進行中', already_unlocked: '已開鎖', already_locked: '已上鎖',

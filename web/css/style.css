@@ -161,8 +161,12 @@ footer span {margin:0 5px}
 #stopBtn:hover {background:#a11929}
 #demoPanel p {margin-top:12px;font-size:14px;color:#506079}
 #demoPanel #enabledNote {color:#117660;background:#e5faf4;border-radius:10px;padding:14px}
+#ledBtn {width:100%;margin-top:18px;padding:12px;color:#854600;background:#fff7df;border-color:#f0ca78}
+#ledBtn:enabled:hover {background:#ffe5a8}
+#ledBtn[aria-pressed="true"] {color:#482700;background:#ffbf47;border-color:#edaa28}
+#demoPanel #ledHint {margin-top:6px;text-align:center;font-size:13px}
 #demoForm {display:grid;gap:8px;background:none;padding:0;margin-top:16px;color:#36475e;border:0;font-size:14px}
-#demoForm input,#demoForm select {width:100%;min-width:0;border:1px solid #bac9dc;border-radius:8px;padding:10px 12px;color:#142541;background:white;font:inherit}
+#demoForm select {width:100%;min-width:0;border:1px solid #bac9dc;border-radius:8px;padding:10px 12px;color:#142541;background:white;font:inherit}
 #demoForm button {margin-top:5px;padding:12px}
 body[data-bench] .console,body[data-bench] #signals .signal:nth-child(n+5) {display:none}
 body[data-bench] .lock-actions button:enabled {background:#43e2bd;color:#0e2944}
