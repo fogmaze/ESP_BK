@@ -97,14 +97,39 @@ static void dispatch(bk_session_t *s, uint64_t now, bk_emit_fn emit)
         bk_error(emit, 0, "invalid_request");
         return;
     }
+    // Frequent status polling would otherwise evict motion IDs from the short replay cache.
+    if (s->demo && strcmp(r.cmd, "demo_stop") && r.id <= s->demo_last_id) {
+        bk_error(emit, r.id, "duplicate_id");
+        return;
+    }
+    if (s->demo && r.id > s->demo_last_id) s->demo_last_id = r.id;
     const unsigned count = sizeof(s->recent_ids) / sizeof(s->recent_ids[0]);
     for (unsigned i = 0; i < count; i++) {
-        if (s->recent_ids[i] == r.id || s->unlock_id == r.id) {
+        if ((s->recent_ids[i] == r.id || s->unlock_id == r.id) &&
+            !(s->demo && !strcmp(r.cmd, "demo_stop"))) {
             bk_error(emit, r.id, "duplicate_id");
             return;
         }
     }
     s->recent_ids[s->cursor++ % count] = r.id;
+    if (s->demo && strcmp(r.cmd, "ping")) {
+        if (*r.topic && strcmp(r.cmd, "demo_enable")) {
+            bk_error(emit, r.id, "invalid_topic");
+        } else if (!strcmp(r.cmd, "get_info")) {
+            bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"n20-demo-1\","
+                    "\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
+                    "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
+        } else if (!strcmp(r.cmd, "demo_enable") || !strcmp(r.cmd, "demo_state") || !strcmp(r.cmd, "demo_forward") ||
+                   !strcmp(r.cmd, "demo_reverse") || !strcmp(r.cmd, "demo_stop")) {
+            char data[256];
+            const char *error = s->demo(r.cmd, r.topic, data, sizeof(data));
+            if (error) bk_error(emit, r.id, error);
+            else bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":%s}", r.id, data);
+        } else {
+            bk_error(emit, r.id, "unknown_command");
+        }
+        return;
+    }
     bk_command_t cmd = CMD_UNKNOWN;
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         if (!strcmp(r.cmd, commands[i].name)) cmd = commands[i].code;

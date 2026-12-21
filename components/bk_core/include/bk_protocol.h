@@ -9,6 +9,9 @@
 
 // One session per link. Only the BLE host event loop accesses it.
 typedef struct {
+    // Only the isolated N20 display build binds this handler.
+    const char *(*demo)(const char *cmd, const char *topic, char *data, size_t capacity);
+    uint32_t demo_last_id;
     char line[BK_RX_MAX + 1];
     size_t used;
     bool discard;

@@ -14,6 +14,7 @@
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
     <symbol id="unlock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 10v4m-18-4v4m4-4v4"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
@@ -60,13 +61,33 @@
           </svg>
         </div>
         <div class="lock-copy">
-          <span class="small">鎖具狀態</span>
+          <span class="small" id="lockLabel">鎖具狀態</span>
           <h2 id="lockState" aria-live="polite">等待連線</h2>
           <p id="hint">連接 BK_ESP 或使用離線預覽</p>
-          <button id="unlockBtn" disabled><svg><use href="#unlock"/></svg><span>模擬開鎖</span></button>
+          <div class="lock-actions">
+            <button id="unlockBtn" disabled><svg><use href="#unlock"/></svg><span>開鎖</span></button>
+            <button id="lockBtn" disabled><svg><use href="#lock"/></svg><span>上鎖</span></button>
+          </div>
+          <button id="stopBtn" hidden>■　立即停止</button>
         </div>
       </section>
-      <section class="card info">
+      <section class="card info" id="demoPanel" hidden>
+        <h2>實體展示 · N20</h2>
+        <p>僅限拆離車輪的測試台。保持卡榫退出，雙手離開齒條。單趟最長 3.5 秒。</p>
+        <form id="demoForm" autocomplete="off">
+          <label for="startSide">確認齒條起點</label>
+          <select required id="startSide">
+            <option value="">請目視確認位置</option>
+            <option value="open">開鎖端（可往上鎖方向）</option>
+            <option value="closed">閉鎖端（可往開鎖方向）</option>
+          </select>
+          <label for="demoCode">展示碼</label>
+          <input id="demoCode" type="password" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required placeholder="輸入 8 位數字" autocomplete="off">
+          <button class="primary" id="enableBtn">啟用實體控制</button>
+        </form>
+        <p id="enabledNote" hidden>控制已啟用，請逐趟確認位置。停止、斷線或 5 分鐘後須重新輸入展示碼。</p>
+      </section>
+      <section class="card info" id="deviceInfo">
         <h2><svg><use href="#battery"/></svg>電池與裝置<span id="power">—</span></h2>
         <div class="battery"><strong id="percent">—</strong><span>%</span><span id="voltage">— V</span></div>
         <div class="track"><div id="charge"></div></div>

@@ -19,12 +19,14 @@ const readings = fields.map(([name]) => {
     return badge;
 });
 
-let current, ready = false, pendingUnlock = false, watchdog;
+let current, ready = false, pendingAction = false, watchdog;
 const phaseLabels = {
     locked: ['已上鎖', '鎖芯位於閉鎖端'],
     disengaging: ['退出卡榫', '伺服馬達動作中'],
     unlocking: ['開鎖中', '鎖芯正移往開鎖端'],
-    unlocked: ['已開鎖', '結束後重新連線可再次測試']
+    unlocked: ['已開鎖', '鎖芯位於開鎖端'],
+    locking: ['上鎖中', '鎖芯正移往閉鎖端'],
+    engaging: ['卡榫定位', '伺服馬達動作中']
 };
 
 function log(type, payload) {
@@ -62,8 +64,25 @@ function buttons() {
     el('preview').querySelector('span').textContent = preview ? '結束預覽' : '離線預覽';
     for (const id of ['ping','json','sendBtn']) el(id).disabled = !ready;
     el('refreshBtn').disabled = !development;
-    el('unlockBtn').disabled = !development || pendingUnlock || !!current?.state.missing ||
-        current?.state.data?.lock?.state !== 'locked';
+    const bench = isBench();
+    const d = current?.demo;
+    const canMove = bench && d?.enabled && !d.motor && !d.checking && !d.fault && !current?.acting;
+    document.body.toggleAttribute('data-bench', bench);
+    el('demoPanel').hidden = !bench;
+    el('deviceInfo').hidden = bench;
+    el('stopBtn').hidden = !bench;
+    el('demoForm').hidden = !!d?.enabled;
+    el('enabledNote').hidden = !d?.enabled;
+    el('enableBtn').disabled = !d || !!current?.acting;
+    el('refreshBtn').hidden = bench;
+    const simulated = development && !pendingAction && !current.state.missing;
+    const phase = current?.state.data?.lock?.state;
+    el('unlockBtn').disabled = bench ? !canMove || d.side !== 'closed' : !simulated || phase !== 'locked';
+    el('lockBtn').disabled = bench ? !canMove || d.side !== 'open' :
+        !simulated || !current.info.simulate_lock || phase !== 'unlocked';
+    el('unlockBtn').querySelector('span').textContent = development ? '模擬開鎖' : '開鎖';
+    el('lockBtn').querySelector('span').textContent = development ? '模擬上鎖' : '上鎖';
+    label('lockLabel', bench ? '齒條位置' : '鎖具狀態');
 }
 
 function render(state) {
@@ -92,8 +111,10 @@ function render(state) {
 
 function disconnected(reason) {
     const stale = !!current?.state.data;
+    clearTimeout(current?.poll);
+    el('demoForm').reset();
     current = null;
-    ready = pendingUnlock = false;
+    ready = pendingAction = false;
     clearTimeout(watchdog);
     render(null);
     el('mode').hidden = true;
@@ -116,10 +137,10 @@ async function connect(preview) {
     const client = new Client(preview ? new PreviewLink() : new BluetoothLink(), {
         log, state:render, closed:disconnected,
         event:msg => {
-            if (msg.event === 'unlock_completed' && msg.simulated === true) {
-                pendingUnlock = false;
+            if (['unlock_completed','lock_completed'].includes(msg.event) && msg.simulated === true) {
+                pendingAction = false;
                 clearTimeout(watchdog);
-                if (client.state.data?.lock?.state !== 'unlocked') run({cmd:'get_state'});
+                if (client.state.data?.lock?.state !== (msg.event === 'lock_completed' ? 'locked' : 'unlocked')) run({cmd:'get_state'});
                 buttons();
             }
         }
@@ -142,7 +163,12 @@ async function connect(preview) {
         label('auth', ble.authenticated ? '已驗證' : '未驗證');
         label('encrypted', preview ? '不適用' : ble.encrypted ? '已加密' : '未加密');
         label('bonded', preview ? '不適用' : ble.bonded ? '已綁定' : '未綁定');
-        if (!dev) {
+        if (isBench()) {
+            label('mode', '實體展示・僅 N20');
+            label('lockState', '等待確認');
+            label('hint', '連線成功，請確認起點');
+            pollDemo(client);
+        } else if (!dev) {
             label('lockState', '無控制權限');
             label('hint', '此版本僅提供連線測試與裝置資訊');
         }
@@ -157,24 +183,24 @@ async function run(command) {
     const client = current;
     if (!ready) return;
     notice();
-    const unlock = command?.cmd === 'unlock';
-    if (unlock && (pendingUnlock || client.state.missing)) return;
-    if (unlock) { pendingUnlock = true; buttons(); }
+    const action = ['unlock','simulate_lock'].includes(command?.cmd);
+    if (action && (pendingAction || client.state.missing)) return;
+    if (action) { pendingAction = true; buttons(); }
     try {
         const start = performance.now();
         const reply = await client.request(command);
         if (current !== client) return;
         if (command.cmd === 'ping') label('rtt', Math.round(performance.now() - start) + ' ms');
-        if (unlock && pendingUnlock && reply.status === 'accepted') {
+        if (action && pendingAction && reply.status === 'accepted') {
             watchdog = setTimeout(() => {
-                pendingUnlock = false;
+                pendingAction = false;
                 run({cmd:'get_state'});
-                notice('未收到開鎖完成事件，正在重新取得狀態');
+                notice('未收到完成事件，正在重新取得狀態');
             }, 6000);
         }
     } catch (err) {
         if (current !== client) return;
-        if (unlock) pendingUnlock = false;
+        if (action) pendingAction = false;
         notice(err.message);
     } finally { buttons(); }
 }
@@ -183,7 +209,75 @@ el('connect').onclick = () => connect(false);
 el('preview').onclick = () => connect(true);
 el('ping').onclick = () => run({cmd:'ping'});
 el('refreshBtn').onclick = () => run({cmd:'get_state'});
-el('unlockBtn').onclick = () => run({cmd:'unlock'});
+function isBench() {
+    return ready && current?.info?.ble.security_mode === 'bench';
+}
+
+const demoErrors = {
+    both_limits:'兩端同時觸發', unexpected_limit:'靜止時出現非預期端點',
+    wrong_endpoint:'碰到相反端點', release_timeout:'起點未正常釋放',
+    travel_timeout:'3.5 秒內未到達目標', unstable_target:'端點不穩定',
+    short_pulse:'端點訊號過短', session_expired:'展示逾時或通訊中斷'
+};
+
+function showDemo(client, d) {
+    if (current !== client) return;
+    if (client.demo?.enabled && !d.enabled) el('demoForm').reset();
+    client.demo = d;
+    const phase = d.motor > 0 ? 'locking' : d.motor < 0 ? 'unlocking' :
+        d.checking ? 'engaging' : d.side === 'open' ? 'unlocked' : d.side === 'closed' ? 'locked' : '';
+    render({data:{lock:{state:phase,limit_open:d.limit_open,limit_closed:d.limit_closed,
+        motor_running:!!d.motor},errors:d.fault ? [demoErrors[d.fault] || d.fault] : []}});
+    readings[3].textContent = '未控制';
+    label('revision','N20 · BLE');
+    label('lockState', d.fault ? '已停機' : !d.enabled ? '等待確認' : d.checking ? '確認端點' :
+        d.motor > 0 ? '上鎖中' : d.motor < 0 ? '開鎖中' : d.side === 'open' ? '開鎖端' : '閉鎖端');
+    label('hint', d.fault ? '請排除異常後重新確認起點' : !d.enabled ? '請確認起點並輸入展示碼' :
+        d.motor ? '觸底即停，最長 3.5 秒' : '卡榫未連動，請目視確認位置');
+}
+
+async function pollDemo(client) {
+    if (client !== current || !isBench()) return;
+    try {
+        if (!client.acting) showDemo(client, (await client.request({cmd:'demo_state'})).data);
+    } catch (err) {
+        if (client === current) client.close(err.message);
+        return;
+    }
+    if (client === current) client.poll = setTimeout(() => pollDemo(client), 180);
+}
+
+async function demoAction(cmd, topic) {
+    const client = current;
+    if (!isBench() || (client.acting && cmd !== 'demo_stop')) return;
+    const action = {cmd, topic};
+    client.acting = action;
+    buttons();
+    notice();
+    try {
+        const reply = await client.request(action);
+        if (client === current && client.acting === action) showDemo(client, reply.data);
+    } catch (err) {
+        if (current === client) notice(err.message);
+    } finally {
+        if (current === client && client.acting === action) {
+            client.acting = null;
+            buttons();
+        }
+    }
+}
+el('demoForm').onsubmit = event => {
+    event.preventDefault();
+    const topic = el('startSide').value + '_' + el('demoCode').value;
+    el('demoCode').value = '';
+    demoAction('demo_enable', topic);
+};
+el('stopBtn').onclick = () => demoAction('demo_stop');
+el('unlockBtn').onclick = () => isBench() ? demoAction('demo_reverse') : run({cmd:'unlock'});
+el('lockBtn').onclick = () => isBench() ? demoAction('demo_forward') : run({cmd:'simulate_lock'});
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden && isBench()) current.close('展示頁已隱藏，控制已中斷');
+});
 el('clear').onclick = () => el('log').replaceChildren();
 el('command').onsubmit = event => {
     event.preventDefault();

@@ -31,7 +31,7 @@ export class PreviewLink {
         if (cmd !== 'subscribe' && topic !== undefined) return reject('invalid_topic');
         switch (cmd) {
         case 'get_info':
-            return this.emit({...ok, data:{firmware_version:'preview', ble:{
+            return this.emit({...ok, data:{firmware_version:'preview', simulate_lock:true, ble:{
                 security_mode:'development', connected:false, pairing_required:false, encrypted:false,
                 bonded:false, authenticated:false, max_connections:1
             }}});
@@ -45,12 +45,16 @@ export class PreviewLink {
             return this.emit({...ok, simulated:true, rev:this.rev, data:this.data});
         case 'get_battery': return this.emit({...ok, simulated:true, data:this.data.battery});
         case 'unlock':
-            if (this.data.lock.state !== 'locked') {
-                return reject(this.data.lock.state === 'unlocked' ? 'already_unlocked' : 'busy');
+        case 'simulate_lock': {
+            const locking = cmd === 'simulate_lock';
+            const state = this.data.lock.state;
+            if (state !== (locking ? 'unlocked' : 'locked')) {
+                return reject(state === 'locked' ? 'already_locked' : state === 'unlocked' ? 'already_unlocked' : 'busy');
             }
             this.emit({...ok, simulated:true, status:'accepted'});
-            this.unlock(id);
+            this.animate(id, locking);
             return;
+        }
         default:
             return reject(['get_logs','get_config','set_config','sync_time','play_sound',
                 'tilt_calibration_start','tilt_calibration_stop'].includes(cmd)
@@ -58,8 +62,13 @@ export class PreviewLink {
         }
     }
 
-    unlock(id) {
-        const steps = [
+    animate(id, locking) {
+        const steps = locking ? [
+            [0, {lock:{state:'locking',motor_running:true}}],
+            [450, {lock:{position:'between',limit_open:false}}],
+            [1350, {lock:{state:'engaging',position:'closed',limit_closed:true,motor_running:false,servo_powered:true}}],
+            [2000, {lock:{state:'locked',servo_powered:false},power:{mode:'locked'}}]
+        ] : [
             [0, {lock:{state:'disengaging',servo_powered:true}, power:{mode:'active'}}],
             [650, {lock:{state:'unlocking',motor_running:true,servo_powered:false}}],
             [1100, {lock:{position:'between',limit_closed:false}}],
@@ -69,8 +78,8 @@ export class PreviewLink {
             for (const key of Object.keys(data)) Object.assign(this.data[key], data[key]);
             this.rev++;
             if (this.subscribed) this.emit({type:'state', simulated:true, rev:this.rev, data});
-            if (data.lock.state === 'unlocked') {
-                this.emit({type:'event', event:'unlock_completed', request_id:id, simulated:true, source:'preview'});
+            if (data.lock.state === (locking ? 'locked' : 'unlocked')) {
+                this.emit({type:'event', event:locking ? 'lock_completed' : 'unlock_completed', request_id:id, simulated:true, source:'preview'});
             }
         }, delay));
     }

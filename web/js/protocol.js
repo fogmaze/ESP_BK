@@ -1,8 +1,11 @@
 const encoder = new TextEncoder();
 const errors = {
+    invalid_code:'展示碼錯誤', try_later:'嘗試次數過多，請等一分鐘',
+    check_limits:'請檢查端點按鈕', origin_mismatch:'起點與端點訊號不符',
+    local_confirmation_required:'請重新確認起點並輸入展示碼',
     mode_restricted: '開發模式未開放此操作', authentication_required: '請先驗證擁有者',
     unknown_command: '未知指令', invalid_request: '請求格式錯誤', invalid_topic: '訂閱主題錯誤',
-    busy: '開鎖進行中', already_unlocked: '已開鎖，請重新連線以再次測試',
+    busy: '動作進行中', already_unlocked: '已開鎖', already_locked: '已上鎖',
     duplicate_id: '請求編號重複', line_too_long: '訊息過長'
 };
 
@@ -100,13 +103,16 @@ export class Client {
         if (Object.keys(command).some(k => !['id','cmd','topic'].includes(k))) {
             throw Error('目前只支援 cmd 與 topic，id 由網頁編排');
         }
-        if (command.cmd === 'unlock' && this.info?.ble.security_mode !== 'development') {
-            throw Error('僅開放模擬開鎖');
+        if (['unlock','simulate_lock'].includes(command.cmd) && this.info?.ble.security_mode !== 'development') {
+            throw Error('僅開放開發版模擬操作');
+        }
+        if (command.cmd === 'simulate_lock' && this.info?.simulate_lock !== true) {
+            throw Error('請使用新版 BLE 展示韌體');
         }
         const request = {...command, id: ++this.id};
         const bytes = encoder.encode(JSON.stringify(request) + '\n');
         if (bytes.length > 513) throw Error('指令超過 512 bytes');
-        this.handlers.log('TX', request);
+        if (!command.cmd.startsWith('demo_')) this.handlers.log('TX', request);
         const response = new Promise((resolve, reject) => {
             const timer = setTimeout(() => this.close('裝置回覆逾時，請重新連線'), 6000);
             this.pending = {resolve, reject, timer, request};
@@ -118,7 +124,7 @@ export class Client {
     }
 
     receive(msg) {
-        this.handlers.log('RX', msg);
+        if (!this.pending?.request.cmd.startsWith('demo_')) this.handlers.log('RX', msg);
         if (msg.type === 'state') return this.update(msg, false);
         if (msg.type === 'event') return this.handlers.event(msg);
         const p = this.pending;

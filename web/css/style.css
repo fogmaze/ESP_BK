@@ -37,18 +37,19 @@ h1 {font-size:26px;letter-spacing:1px}
 #shackle {transition:transform .35s}
 [data-phase="locked"] .dial {color:#5ea7ff}
 [data-phase="locked"] #arc {stroke-dashoffset:0}
-[data-phase="disengaging"] #arc,[data-phase="unlocking"] #arc {animation:spin 1s linear infinite;transform-origin:50% 50%;stroke-dashoffset:68}
+:is([data-phase="disengaging"],[data-phase="unlocking"],[data-phase="locking"],[data-phase="engaging"]) #arc {animation:spin 1s linear infinite;transform-origin:50% 50%;stroke-dashoffset:68}
 @keyframes spin {to {transform:rotate(270deg)}}
 [data-phase="unlocked"] .dial {color:var(--mint)}
-[data-phase="unlocked"] #shackle {transform:translate(10px,-11px) rotate(15deg);transform-origin:99px 111px}
+[data-phase="unlocked"] #shackle,[data-phase="locking"] #shackle {transform:translate(10px,-11px) rotate(15deg);transform-origin:99px 111px}
 [data-phase="unlocked"] #arc {stroke-dashoffset:12}
 .lock-copy {width:44%;z-index:1}
 .small {color:#abc0dd;font-size:14px;letter-spacing:2px}
 .lock h2 {font-size:clamp(28px,3vw,38px);margin:4px 0 6px;letter-spacing:1px}
 .lock p {color:#c4d4eb;font-size:14px;min-height:42px}
-#unlockBtn {margin-top:17px;background:#f4f9ff;color:#143461;padding:12px;width:100%;font-size:16px;border:0}
-#unlockBtn:disabled {background:#ffffff18;color:#b0c3dc;opacity:1}
-#unlockBtn:enabled:hover {background:#d5ebff}
+.lock-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:8px;margin-top:16px}
+.lock-actions button {background:#f4f9ff;color:#143461;padding:12px 4px;font-size:15px;border:0}
+.lock-actions button:disabled {background:#ffffff18;color:#b0c3dc;opacity:1}
+.lock-actions button:enabled:hover {background:#d5ebff}
 h2 {font-size:17px;gap:10px}
 h2 svg {color:var(--blue);width:21px;height:21px}
 h2 span {margin-left:auto;font-size:13px;color:var(--muted);font-weight:500}
@@ -130,7 +131,8 @@ footer span {margin:0 5px}
   .lock h2 {font-size:26px}
   .lock p,.small {font-size:12px}
   .lock p {min-height:36px}
-  #unlockBtn {font-size:14px;margin-top:8px;padding:10px}
+  .lock-actions {margin-top:8px}
+  .lock-actions button {font-size:14px;padding:10px 4px}
   .battery strong {font-size:31px}
   .battery {margin:7px 0}
   dl {margin-top:15px;grid-template-columns:1fr 1fr;gap:8px 20px}
@@ -155,6 +157,15 @@ footer span {margin:0 5px}
   .brand {font-size:15px}
   .bar .actions {gap:5px}
 }
+#stopBtn {margin-top:10px;width:100%;background:#bd2836;color:white;border-color:#ee6471;padding:12px 4px}
+#stopBtn:hover {background:#a11929}
+#demoPanel p {margin-top:12px;font-size:14px;color:#506079}
+#demoPanel #enabledNote {color:#117660;background:#e5faf4;border-radius:10px;padding:14px}
+#demoForm {display:grid;gap:8px;background:none;padding:0;margin-top:16px;color:#36475e;border:0;font-size:14px}
+#demoForm input,#demoForm select {width:100%;min-width:0;border:1px solid #bac9dc;border-radius:8px;padding:10px 12px;color:#142541;background:white;font:inherit}
+#demoForm button {margin-top:5px;padding:12px}
+body[data-bench] .console,body[data-bench] #signals .signal:nth-child(n+5) {display:none}
+body[data-bench] .lock-actions button:enabled {background:#43e2bd;color:#0e2944}
 @media(prefers-reduced-motion:reduce) {
   *,#arc,#shackle {animation:none!important;transition:none!important}
 }

@@ -1,5 +1,8 @@
 #include "bk_ble.h"
 #include "bk_protocol.h"
+#ifdef BK_PHYSICAL_DEMO
+#include "demo.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nimble/nimble_port.h"
@@ -41,6 +44,10 @@ static void reset_stream(void)
 {
     memset(&out, 0, sizeof(out));
     bk_session_reset(&session);
+#ifdef BK_PHYSICAL_DEMO
+    demo_disconnect();
+    session.demo = demo_request;
+#endif
     notify_enabled = false;
     ble_npl_callout_stop(&pump);
 }
@@ -171,7 +178,11 @@ static void advertise(void)
     };
     ESP_ERROR_CHECK(ble_gap_adv_set_fields(&fields));
     ESP_ERROR_CHECK(ble_gap_adv_start(address_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL));
+#ifdef BK_PHYSICAL_DEMO
+    ESP_LOGI(TAG, "Advertising " NAME " (N20 bench)");
+#else
     ESP_LOGI(TAG, "Advertising " NAME " (%s)", bk_development_mode() ? "DEV" : "OWNER");
+#endif
 }
 
 static void on_sync(void)
