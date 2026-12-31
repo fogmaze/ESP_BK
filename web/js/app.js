@@ -1,5 +1,5 @@
 import {BluetoothLink} from './ble.js';
-import {Client} from './protocol.js';
+import {Client} from './protocol.js?v=demo4';
 import {PreviewLink} from './preview.js';
 
 const el = id => document.getElementById(id);
@@ -53,6 +53,17 @@ function notice(message = '') {
     if (message) log('ERR', message);
 }
 
+const soundHints = {
+    ready:'由 ESP32 喇叭播放一次',
+    playing:'正在輸出至 I²S',
+    stopping:'正在停止音效',
+    done:'I²S 輸出完成',
+    missing:'讀不到 ding.mp3，請上傳 LittleFS 映像',
+    decode_error:'MP3 解碼失敗或超過 3 秒',
+    i2s_error:'I²S 輸出失敗，請檢查序列埠紀錄',
+    unavailable:'音效初始化失敗，請檢查序列埠紀錄'
+};
+
 function buttons() {
     const preview = current?.link instanceof PreviewLink;
     const development = ready && current?.info?.ble.security_mode === 'development';
@@ -66,23 +77,63 @@ function buttons() {
     el('refreshBtn').disabled = !development;
     const bench = isBench();
     const d = current?.demo;
+    const servo = bench && isServo(current.info.firmware_version);
+    const features = servo && current.info.firmware_version === 'feature-debug-1';
+    el('featureNav').hidden = !features;
+    el('touchConfig').hidden = el('latchConfig').hidden = !features;
+    if (features) featureControls(d);
+    el('servoPanel').hidden = !servo;
+    el('motorPanel').hidden = servo;
+    document.querySelector('.lock-actions').hidden = servo;
+    el('touchPanel').hidden = !servo || (features && current.latchPage);
+    if (servo) {
+        const compatible = features || current.info.firmware_version === 'servo-demo-3';
+        label('touchRaw', !compatible ? '需更新至 servo-demo-3' : !d ? '讀取中…' :
+            Number.isInteger(d.touch_raw) && d.touch_raw >= 0 ? String(d.touch_raw) : '無法讀取');
+        servoControls(d);
+    } else {
+        label('touchRaw', '—');
+    }
     const canMove = bench && d?.enabled && !d.motor && !d.checking && !d.fault && !current?.acting;
     document.body.toggleAttribute('data-bench', bench);
-    el('demoPanel').hidden = !bench;
+    el('demoPanel').hidden = !bench || (features && !current.latchPage);
     el('deviceInfo').hidden = bench;
     el('stopBtn').hidden = !bench;
+    const playing = d?.audio === 'playing' || d?.audio === 'stopping';
+    const loading = current?.acting?.cmd === 'demo_sound';
+    const tone = current?.audioCmd === 'demo_tone';
+    const blocked = !bench || !d || d.enabled || !!current?.acting;
+    el('soundBtn').disabled = blocked || !['ready','done','decode_error','i2s_error'].includes(d?.audio);
+    el('toneBtn').hidden = current?.info?.firmware_version !== 'n20-demo-5';
+    el('toneBtn').disabled = blocked || !['ready','done','missing','decode_error','i2s_error'].includes(d?.audio);
+    el('soundBtn').querySelector('span').textContent = loading ? '傳送中…' : playing && !tone ? '播放中…' : '播放音效';
+    el('toneBtn').querySelector('span').textContent = playing && tone ? '播放中…' : '1 kHz 測試音';
+    label('soundSource', tone ? '1 kHz · 單聲道 · 1 秒' : 'ding.mp3 · 單聲道');
+    const soundHint = !d ? '正在讀取音效狀態…' : !d.audio ? '請更新至 n20-demo-4 韌體' :
+        d.enabled ? '請先按「立即停止」退出馬達控制' : soundHints[d.audio] || '音效無法使用';
+    if (el('soundHint').textContent !== soundHint) label('soundHint', soundHint);
     const ledAvailable = typeof d?.warning_led === 'boolean';
     el('ledBtn').disabled = !bench || !ledAvailable || !d.enabled || !!current?.acting;
     el('ledBtn').setAttribute('aria-pressed', String(!!d?.warning_led));
     el('ledBtn').querySelector('span').textContent = d?.warning_led ? '關閉警示 LED' : '開啟警示 LED';
-    const ledHint = !d ? '' : !ledAvailable ? '請更新至 n20-demo-3 韌體' :
+    const ledHint = !d ? '' : !ledAvailable ? '請更新至 n20-demo-4 韌體' :
         d.warning_led ? '已開啟，10 秒後自動熄滅' : '已關閉，每次點亮 10 秒';
     if (el('ledHint').textContent !== ledHint) label('ledHint', ledHint);
     const legacy = bench && ['n20-demo-1','n20-demo-2'].includes(current.info.firmware_version);
-    el('enableBtn').textContent = legacy ? '請先燒錄 n20-demo-3 韌體' : '啟用實體控制';
+    const enabling = current?.acting?.cmd === 'demo_enable';
+    const title = enabling ? '啟用中…' : '啟用實體控制';
+    if (el('enableBtn').textContent !== title) label('enableBtn', title);
+    const side = el('startSide').value;
+    const hint = legacy ? '請先燒錄 n20-demo-4 韌體' :
+        !d ? '正在讀取端點狀態…' : enabling ? '等待 ESP32 回覆…' :
+        current.enableError || (d.limit_open && d.limit_closed ? '兩端同時觸發，請檢查按鈕。' :
+        !side ? '請先目視確認並選擇齒條目前所在端。' :
+        '啟用時馬達不會轉動。');
+    if (el('enableHint').textContent !== hint) label('enableHint', hint);
     el('demoForm').hidden = !!d?.enabled;
     el('enabledNote').hidden = !d?.enabled;
-    el('enableBtn').disabled = legacy || !d || !!current?.acting;
+    el('enableBtn').disabled = legacy || !d || !side || playing || !!current?.acting;
+    el('startSide').disabled = enabling;
     el('refreshBtn').hidden = bench;
     const simulated = development && !pendingAction && !current.state.missing;
     const phase = current?.state.data?.lock?.state;
@@ -91,7 +142,7 @@ function buttons() {
         !simulated || !current.info.simulate_lock || phase !== 'unlocked';
     el('unlockBtn').querySelector('span').textContent = development ? '模擬開鎖' : '開鎖';
     el('lockBtn').querySelector('span').textContent = development ? '模擬上鎖' : '上鎖';
-    label('lockLabel', bench ? '齒條位置' : '鎖具狀態');
+    label('lockLabel', servo ? 'SG90 指令角度' : bench ? '齒條位置' : '鎖具狀態');
 }
 
 function render(state) {
@@ -121,6 +172,11 @@ function render(state) {
 function disconnected(reason) {
     const stale = !!current?.state.data;
     clearTimeout(current?.poll);
+    el('isolated').checked = false;
+    el('degrees').value = 90;
+    label('travel', '');
+    label('markOut', '記錄退出');
+    label('markIn', '記錄卡入');
     el('demoForm').reset();
     current = null;
     ready = pendingAction = false;
@@ -173,9 +229,9 @@ async function connect(preview) {
         label('encrypted', preview ? '不適用' : ble.encrypted ? '已加密' : '未加密');
         label('bonded', preview ? '不適用' : ble.bonded ? '已綁定' : '未綁定');
         if (isBench()) {
-            label('mode', '實體展示・僅 N20');
+            label('mode', '實體展示・測試台');
             label('lockState', '等待確認');
-            label('hint', '連線成功，請確認起點');
+            label('hint', isServo(firmware_version) ? '正在讀取伺服狀態…' : '連線成功，請確認起點');
             pollDemo(client);
         } else if (!dev) {
             label('lockState', '無控制權限');
@@ -218,6 +274,10 @@ el('connect').onclick = () => connect(false);
 el('preview').onclick = () => connect(true);
 el('ping').onclick = () => run({cmd:'ping'});
 el('refreshBtn').onclick = () => run({cmd:'get_state'});
+function isServo(version) {
+    return ['servo-demo-1','servo-demo-2','servo-demo-3','feature-debug-1'].includes(version);
+}
+
 function isBench() {
     return ready && current?.info?.ble.security_mode === 'bench';
 }
@@ -238,10 +298,18 @@ function showDemo(client, d) {
     render({data:{lock:{state:phase,limit_open:d.limit_open,limit_closed:d.limit_closed,
         motor_running:!!d.motor},errors:d.fault ? [demoErrors[d.fault] || d.fault] : []}});
     readings[3].textContent = '未控制';
+    if (isServo(client.info.firmware_version)) {
+        label('revision', 'SG90 · BLE');
+        readings[3].textContent = '無回授';
+        label('lockState', d.fault ? '已停機' : d.angle ? d.angle + '°' : '尚未試轉');
+        label('hint', d.pwm ? 'PWM 輸出中' : 'PWM 已停止，實際位置請目視確認');
+        return;
+    }
     label('revision','N20 · BLE');
     label('lockState', d.fault ? '已停機' : !d.enabled ? '等待確認' : d.checking ? '確認端點' :
         d.motor > 0 ? '上鎖中' : d.motor < 0 ? '開鎖中' : d.side === 'open' ? '開鎖端' : '閉鎖端');
-    label('hint', d.fault ? '請排除異常後重新確認起點' : !d.enabled ? '請確認起點並啟用實體控制' :
+    label('hint', d.fault ? '請排除異常後重新確認起點' : !d.enabled ?
+        (d.audio ? '馬達未啟用，試播音效不需選擇起點' : '請確認起點並啟用實體控制') :
         d.motor ? '觸底即停，最長 3.5 秒' : '卡榫未連動，請目視確認位置');
 }
 
@@ -260,14 +328,23 @@ async function demoAction(cmd, topic) {
     const client = current;
     if (!isBench() || (client.acting && cmd !== 'demo_stop')) return;
     const action = {cmd, topic};
+    if (cmd === 'demo_sound' || cmd === 'demo_tone') client.audioCmd = cmd;
+    client.enableError = '';
+    if (cmd === 'demo_stop' || cmd === 'demo_servo') client.tested = null;
     client.acting = action;
     buttons();
     notice();
     try {
         const reply = await client.request(action);
-        if (client === current && client.acting === action) showDemo(client, reply.data);
+        if (client === current && client.acting === action) {
+            if (cmd === 'demo_servo' && reply.data.pwm) client.tested = Number(topic);
+            showDemo(client, reply.data);
+        }
     } catch (err) {
-        if (current === client) notice(err.message);
+        if (current === client && client.acting === action) {
+            if (cmd === 'demo_enable') client.enableError = '無法啟用，' + err.message;
+            notice(err.message);
+        }
     } finally {
         if (current === client && client.acting === action) {
             client.acting = null;
@@ -275,11 +352,112 @@ async function demoAction(cmd, topic) {
         }
     }
 }
+const steps = document.querySelectorAll('[data-step]');
+function servoControls(d) {
+    const hold = current.info.firmware_version !== 'servo-demo-1';
+    label('servoMode', hold ? '45–135° · 按試轉後持續保持角度，按「立即停止」解除 PWM。' :
+        '45–135° · 舊版韌體每次輸出 600 ms。');
+    const angle = el('degrees').valueAsNumber;
+    label('target', angle + '°');
+    for (const btn of steps) {
+        const next = angle + Number(btn.dataset.step);
+        btn.disabled = next < 45 || next > 135;
+    }
+    const hint = !d ? '正在讀取狀態…' : d.fault ? '請斷電排除故障後重啟裝置' :
+        d.limit_open || d.limit_closed ? '請先確認兩端按鈕都已放開' :
+        current.acting ? '等待回覆…' :
+        d.pwm ? (hold ? '持續輸出 PWM，可重新試轉或記錄目前指令角度。' : '輸出中…') :
+        !el('isolated').checked ? '請先確認測試台已隔離' :
+        d.latch_cfg ? '目視確認後可記錄指令角度，按「儲存卡榫設定」寫入裝置。' :
+        '目視確認後，可記錄上次指令角度。斷線後清除。';
+    if (el('servoHint').textContent !== hint) label('servoHint', hint);
+    const blocked = !d || d.latch_cfg?.[0] === 0 || typeof d.pwm !== 'boolean' || (!hold && d.pwm) || d.fault || d.limit_open || d.limit_closed ||
+        current.acting || !el('isolated').checked;
+    el('tryServo').disabled = !!blocked;
+    label('tryServo', '試轉至 ' + angle + '°');
+    el('markOut').disabled = el('markIn').disabled = !!blocked || !d.angle || d.angle !== current.tested;
+}
+el('degrees').oninput = buttons;
+el('isolated').onchange = () => {
+    if (!el('isolated').checked) demoAction('demo_stop');
+    buttons();
+};
+for (const btn of steps) btn.onclick = () => {
+    const delta = Number(btn.dataset.step);
+    el('degrees').value = delta ? el('degrees').valueAsNumber + delta : 90;
+    buttons();
+};
+el('tryServo').onclick = () => demoAction('demo_servo', el('degrees').value);
+for (const [key, name] of [['markOut','退出'], ['markIn','卡入']]) {
+    el(key).onclick = () => {
+        current[key] = current.demo.angle;
+        if (current.demo.latch_cfg) el(key === 'markIn' ? 'engageDeg' : 'releaseDeg').value = current[key];
+        label(key, name + ' ' + current[key] + '°');
+        if (current.markIn && current.markOut) {
+            const delta = current.markIn - current.markOut;
+            label('travel', '退出 → 卡入需轉 ' + Math.abs(delta) + '°' +
+                (delta ? (delta > 0 ? '（增加角度）' : '（減少角度）') : ''));
+        }
+    };
+}
+el('startSide').onchange = () => {
+    if (!isBench()) return;
+    current.enableError = '';
+    notice();
+    buttons();
+};
 el('demoForm').onsubmit = event => {
     event.preventDefault();
     demoAction('demo_enable', el('startSide').value);
 };
 el('stopBtn').onclick = () => demoAction('demo_stop');
+
+const featureForms = [
+    ['touch', 'touchEnabled', 'dropPct', 'lightSec'],
+    ['latch', 'latchEnabled', 'engageDeg', 'releaseDeg']
+];
+function featureControls(d) {
+    el('selectIn').disabled = el('selectOut').disabled = !d?.latch_cfg;
+    el('touchTab').disabled = !current.latchPage || !!d?.pwm || !!current.acting;
+    el('latchTab').disabled = !!current.latchPage;
+    for (const [key, toggle, first, second] of featureForms) {
+        const config = d?.[key + '_cfg'];
+        el(key + 'Config').querySelector('button').disabled = !config || !!d.pwm || !!current.acting;
+        if (!config) continue;
+        const signature = config.join('_');
+        if (current[key + 'Saved'] !== signature) {
+            current[key + 'Saved'] = signature;
+            el(toggle).checked = !!config[0];
+            el(first).value = config[1];
+            el(second).value = config[2];
+        }
+    }
+    if (!d?.touch_cfg) return;
+    label('touchStatus', (d.touch_cfg[0] ? '已啟用' : '已停用') +
+        ' · 基準 ' + (d.baseline || '—') + (d.touch_active ? ' · 觸碰中' : ' · 未觸碰') +
+        (d.warning_led ? ' · D13 亮' : ' · D13 滅'));
+    label('latchStatus', (d.latch_cfg[0] ? '已啟用' : '已停用') +
+        ' · 已存卡入 ' + d.latch_cfg[1] + '°、退出 ' + d.latch_cfg[2] + '°。停止 PWM 後可儲存。');
+}
+for (const [id, index] of [['selectIn', 1], ['selectOut', 2]]) {
+    el(id).onclick = () => {
+        el('degrees').value = current.demo.latch_cfg[index];
+        buttons();
+    };
+}
+for (const [key, toggle, first, second] of featureForms) {
+    el(key + 'Config').onsubmit = event => {
+        event.preventDefault();
+        demoAction('set_' + key, [Number(el(toggle).checked), el(first).valueAsNumber,
+            el(second).valueAsNumber].join('_'));
+    };
+    el(key + 'Tab').onclick = () => {
+        current.latchPage = key === 'latch';
+        buttons();
+    };
+}
+el('soundBtn').onclick = () => demoAction('demo_sound');
+el('toneBtn').onclick = () => demoAction('demo_tone');
 el('ledBtn').onclick = () => demoAction(current.demo.warning_led ? 'demo_led_off' : 'demo_led_on');
 el('unlockBtn').onclick = () => isBench() ? demoAction('demo_reverse') : run({cmd:'unlock'});
 el('lockBtn').onclick = () => isBench() ? demoAction('demo_forward') : run({cmd:'simulate_lock'});

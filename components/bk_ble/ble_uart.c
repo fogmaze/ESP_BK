@@ -178,7 +178,9 @@ static void advertise(void)
     };
     ESP_ERROR_CHECK(ble_gap_adv_set_fields(&fields));
     ESP_ERROR_CHECK(ble_gap_adv_start(address_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL));
-#ifdef BK_PHYSICAL_DEMO
+#ifdef BK_SERVO_DEMO
+    ESP_LOGI(TAG, "Advertising " NAME " (SG90 bench)");
+#elif defined(BK_PHYSICAL_DEMO)
     ESP_LOGI(TAG, "Advertising " NAME " (N20 bench)");
 #else
     ESP_LOGI(TAG, "Advertising " NAME " (%s)", bk_development_mode() ? "DEV" : "OWNER");

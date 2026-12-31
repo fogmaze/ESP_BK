@@ -1,5 +1,6 @@
 #include "lock_control.h"
 #include "n20.h"
+#include "motor_power.h"
 #include "board_pins.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -31,8 +32,23 @@ static void report(const char *message, int64_t now)
     xQueueSend(reports, &item, 0);
 }
 
+static void power_level(bool level)
+{
+    ESP_ERROR_CHECK(gpio_set_level(BK_MOTOR_POWER, level));
+}
+
 void n20_init(void)
 {
+#ifdef BK_MOTOR_POWER_ACTIVE_LEVEL
+    power_level(!BK_MOTOR_POWER_ACTIVE_LEVEL);
+    gpio_config_t power = {
+        .pin_bit_mask = BIT_PIN(BK_MOTOR_POWER),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = BK_MOTOR_POWER_ACTIVE_LEVEL ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE,
+        .pull_down_en = BK_MOTOR_POWER_ACTIVE_LEVEL ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&power));
+#endif
     ESP_ERROR_CHECK(gpio_set_level(BK_IN3, 0));
     ESP_ERROR_CHECK(gpio_set_level(BK_IN4, 0));
     gpio_config_t motor = {
@@ -48,14 +64,11 @@ void n20_init(void)
     ESP_ERROR_CHECK(gpio_config(&limits));
 }
 
-void n20_drive(int direction)
+static void motor_direction(int direction)
 {
-    static int motor;
-    if (motor == direction) return;
     ESP_ERROR_CHECK(gpio_set_level(BK_IN3, 0));
     ESP_ERROR_CHECK(gpio_set_level(BK_IN4, 0));
     if (direction) ESP_ERROR_CHECK(gpio_set_level(direction > 0 ? BK_IN4 : BK_IN3, 1));
-    motor = direction;
 }
 
 enum position n20_read(void)
@@ -64,7 +77,7 @@ enum position n20_read(void)
            (!gpio_get_level(BK_LIMIT_CLOSED) ? CLOSED : 0);
 }
 
-static void init_pins(void)
+void lock_control_bench_init(void)
 {
     n20_init();
     ledc_timer_config_t timer = {
@@ -81,21 +94,28 @@ static void init_pins(void)
     ESP_ERROR_CHECK(ledc_stop(MODE, CHANNEL, 0));
 }
 
+static void servo_angle(int angle)
+{
+    if (angle) {
+        unsigned us = 1500 + (angle - 90) * 1000 / 90;
+        ESP_ERROR_CHECK(ledc_set_duty(MODE, CHANNEL, (us * 16384 + 10000) / 20000));
+        ESP_ERROR_CHECK(ledc_update_duty(MODE, CHANNEL));
+    } else {
+        ESP_ERROR_CHECK(ledc_stop(MODE, CHANNEL, 0));
+    }
+}
+
+static motor_output_t output;
+
+void demo_drive(int direction, int angle)
+{
+    apply_motor_outputs(&output, direction, angle, power_level, motor_direction, servo_angle);
+}
+
 static void drive(void)
 {
-    static int pwm;
-    int angle = bench.op == SERVO ? bench.angle : 0;
-    n20_drive(bench.direction);
-    if (angle != pwm) {
-        pwm = angle;
-        if (angle) {
-            unsigned us = 1500 + (angle - 90) * 1000 / 90;
-            ESP_ERROR_CHECK(ledc_set_duty(MODE, CHANNEL, (us * 16384 + 10000) / 20000));
-            ESP_ERROR_CHECK(ledc_update_duty(MODE, CHANNEL));
-        } else {
-            ESP_ERROR_CHECK(ledc_stop(MODE, CHANNEL, 0));
-        }
-    }
+    apply_motor_outputs(&output, bench.direction, bench.op == SERVO ? bench.angle : 0,
+                        power_level, motor_direction, servo_angle);
 }
 
 static void receive(uint8_t c, int64_t now)
@@ -156,7 +176,7 @@ static void control(void *unused)
 
 void lock_control_bench(void)
 {
-    init_pins();
+
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 1024, 0, 0, NULL, 0));
     reports = xQueueCreate(16, sizeof(report_t));
     ESP_ERROR_CHECK(reports ? ESP_OK : ESP_ERR_NO_MEM);
@@ -176,7 +196,7 @@ void lock_control_bench(void)
                  "reference -> move rack manually to switch and release (motor power off)\n"
                  "arm clear open OR arm clear closed -> travel\n"
                  "arm unloaded -> motor forward 10..100 | motor reverse 10..100 (ms)\n"
-                 "arm detached -> servo 45..135 | servo +5 | servo -5. servo off = PWM off");
+                 "arm detached -> servo 45..135 | servo +5 | servo -5. servo off = stop");
         }
         printf("%lldms %s D32=%d D23=%d pos=%s last_endpoint=%s ref=%d op=%s motor=%d pwm=%d last_deg=%d fault=%s\n",
                (long long)r.time, r.message, !(s->raw & OPEN), !(s->raw & CLOSED),

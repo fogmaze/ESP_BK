@@ -49,6 +49,7 @@ int main(void)
     sample(&d,CLEAR,40);
     now = 100;
     send(&s,"{\"cmd\":\"get_info\",\"id\":1}\n","\"bench\"");
+    assert(strstr(reply, "n20-demo-5"));
     send(&s,"{\"cmd\":\"demo_forward\",\"id\":2}\n","local_confirmation_required");
     send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"unknown\",\"id\":3}\n","invalid_origin");
     send(&s,"{\"cmd\":\"demo_enable\",\"topic\":\"open\",\"id\":4}\n","\"ok\":true");
@@ -71,7 +72,19 @@ int main(void)
     send(&s,"{\"cmd\":\"demo_led_on\",\"id\":10}\n","\"ok\":true");
     send(&s,"{\"cmd\":\"demo_led_off\",\"id\":11}\n","\"ok\":true");
     assert(!d.led_until && d.enabled);
+    send(&s,"{\"cmd\":\"demo_sound\",\"id\":12}\n","busy");
+    send(&s,"{\"cmd\":\"demo_stop\",\"id\":13}\n","\"ok\":true");
+    send(&s,"{\"cmd\":\"demo_sound\",\"id\":14}\n","\"ok\":true");
+    assert(!d.enabled && !d.motor && !d.led_until);
+    send(&s,"{\"cmd\":\"demo_sound\",\"id\":14}\n","duplicate_id");
+    send(&s,"{\"cmd\":\"demo_sound\",\"topic\":\"open\",\"id\":15}\n","invalid_topic");
+    send(&s,"{\"cmd\":\"demo_tone\",\"id\":16}\n","\"ok\":true");
+    assert(!d.enabled && !d.motor && !d.led_until);
+    send(&s,"{\"cmd\":\"demo_tone\",\"id\":16}\n","duplicate_id");
+    send(&s,"{\"cmd\":\"demo_tone\",\"topic\":\"open\",\"id\":17}\n","invalid_topic");
     start(CLEAR);
+    assert(!strcmp(remote(&d,"demo_tone","",34),"busy") && d.motor == 1);
+    assert(!strcmp(remote(&d,"demo_sound","",35),"busy") && d.motor == 1);
     assert(!remote(&d,"demo_led_on","",40) && d.motor == 1 && d.started == 30);
     remote(&d,"demo_stop","",50);
     assert(!d.led_until && !d.motor);

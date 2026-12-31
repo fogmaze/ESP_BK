@@ -113,16 +113,42 @@ static void dispatch(bk_session_t *s, uint64_t now, bk_emit_fn emit)
     }
     s->recent_ids[s->cursor++ % count] = r.id;
     if (s->demo && strcmp(r.cmd, "ping")) {
-        if (*r.topic && strcmp(r.cmd, "demo_enable")) {
+#ifdef BK_SERVO_DEMO
+#ifdef BK_FEATURE_DEBUG
+#define DEMO_VERSION "feature-debug-1"
+        bool config_cmd = !strcmp(r.cmd, "set_touch") || !strcmp(r.cmd, "set_latch");
+#else
+#define DEMO_VERSION "servo-demo-3"
+#endif
+        const char *topic_cmd = "demo_servo";
+#else
+#define DEMO_VERSION "n20-demo-5"
+        const char *topic_cmd = "demo_enable";
+#endif
+        if (*r.topic && strcmp(r.cmd, topic_cmd)
+#ifdef BK_FEATURE_DEBUG
+            && !config_cmd
+#endif
+        ) {
             bk_error(emit, r.id, "invalid_topic");
         } else if (!strcmp(r.cmd, "get_info")) {
-            bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"n20-demo-3\","
+            bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"" DEMO_VERSION "\","
                     "\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
                     "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
-        } else if (!strcmp(r.cmd, "demo_enable") || !strcmp(r.cmd, "demo_state") || !strcmp(r.cmd, "demo_forward") ||
+        }
+#ifdef BK_SERVO_DEMO
+        else if (
+#ifdef BK_FEATURE_DEBUG
+            config_cmd ||
+#endif
+            !strcmp(r.cmd, "demo_servo") || !strcmp(r.cmd, "demo_state") || !strcmp(r.cmd, "demo_stop")) {
+#else
+        else if (!strcmp(r.cmd, "demo_enable") || !strcmp(r.cmd, "demo_state") || !strcmp(r.cmd, "demo_forward") ||
                    !strcmp(r.cmd, "demo_reverse") || !strcmp(r.cmd, "demo_stop") ||
+                   !strcmp(r.cmd, "demo_tone") || !strcmp(r.cmd, "demo_sound") ||
                    !strcmp(r.cmd, "demo_led_on") || !strcmp(r.cmd, "demo_led_off")) {
-            char data[256];
+#endif
+            char data[512];
             const char *error = s->demo(r.cmd, r.topic, data, sizeof(data));
             if (error) bk_error(emit, r.id, error);
             else bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":%s}", r.id, data);

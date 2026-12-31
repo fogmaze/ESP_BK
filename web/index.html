@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>BK_ESP · 電子車輪鎖</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="css/style.css">
-  <script type="module" src="js/app.js"></script>
+  <link rel="stylesheet" href="css/style.css?v=touch1">
+  <script type="module" src="js/app.js?v=features1"></script>
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -71,9 +71,67 @@
           <button id="stopBtn" hidden>■　立即停止</button>
         </div>
       </section>
+      <nav class="card" id="featureNav" aria-label="功能除錯頁" hidden>
+        <button id="touchTab">電容感測與警示</button>
+        <button id="latchTab">卡榫角度設定</button>
+      </nav>
+      <section class="card info" id="touchPanel" hidden>
+        <h2>D27 電容觸控測試</h2>
+        <p>目前原始計數</p>
+        <strong id="touchRaw">—</strong>
+        <form id="touchConfig" hidden>
+          <label><input type="checkbox" id="touchEnabled"> 啟用放開亮燈</label>
+          <label>觸碰門檻（低於基準的百分比）<input id="dropPct" type="number" min="5" max="75" required></label>
+          <label>亮燈秒數<input id="lightSec" type="number" min="1" max="60" required></label>
+          <p>儲存或重新上電時，請先放開觸控片以建立基準。</p>
+          <button>儲存電容設定</button>
+          <p id="touchStatus"></p>
+        </form>
+        <p>先觀察未觸碰時的數值，再觸碰並放開感應片，比較讀值變化。</p>
+      </section>
       <section class="card info" id="demoPanel" hidden>
-        <h2>實體展示 · N20</h2>
-        <p>僅限拆離車輪的測試台。保持卡榫退出，雙手離開齒條。單趟最長 3.5 秒。</p>
+        <div id="servoPanel" hidden>
+          <h2>SG90 卡榫校正</h2>
+          <form id="latchConfig" hidden>
+            <label><input type="checkbox" id="latchEnabled"> 啟用卡榫校正</label>
+            <label>卡入角度（°）<input id="engageDeg" type="number" min="45" max="135" required></label>
+            <label>退出角度（°）<input id="releaseDeg" type="number" min="45" max="135" required></label>
+            <button>儲存卡榫設定</button>
+            <p id="latchStatus"></p>
+            <button type="button" id="selectIn">選用已存卡入角度</button>
+            <button type="button" id="selectOut">選用已存退出角度</button>
+          </form>
+          <p>僅限隔離測試台。先空載確認方向，靠近卡榫位置時用 1° 微調。卡住或異響時立即切斷外部電源。</p>
+          <label class="servo-confirm"><input id="isolated" type="checkbox" autocomplete="off">已拆離車輪、斷開 N20，確認卡榫可自由活動</label>
+          <label for="degrees">目標角度 <output id="target">90°</output></label>
+          <input id="degrees" type="range" min="45" max="135" value="90" autocomplete="off">
+          <div class="steps">
+            <button data-step="-5">−5°</button><button data-step="-1">−1°</button>
+            <button data-step="0">90°</button>
+            <button data-step="1">+1°</button><button data-step="5">+5°</button>
+          </div>
+          <p id="servoMode"></p>
+          <button id="tryServo" class="primary" disabled>試轉至 90°</button>
+          <p id="servoHint" role="status"></p>
+          <div class="marks">
+            <button id="markOut" disabled>記錄退出</button>
+            <button id="markIn" disabled>記錄卡入</button>
+          </div>
+          <p id="travel" aria-live="polite"></p>
+        </div>
+        <div id="motorPanel">
+        <h2>實體展示</h2>
+        <div class="sound-test">
+          <button id="soundBtn" type="button" disabled aria-describedby="soundHint">
+            <svg aria-hidden="true"><use href="#play"/></svg><span>播放音效</span>
+          </button>
+          <button id="toneBtn" type="button" hidden disabled aria-describedby="soundHint">
+            <svg aria-hidden="true"><use href="#pulse"/></svg><span>1 kHz 測試音</span>
+          </button>
+          <div><strong id="soundSource">ding.mp3 · 單聲道</strong><p id="soundHint" role="status"></p></div>
+        </div>
+        <h3>N20 馬達控制</h3>
+        <p>僅限拆離車輪的測試台。保持卡榫退出，雙手離開齒條。單趟最長 3.5 秒。SG90 請保持斷電，校正需改燒 servo-demo。</p>
         <form id="demoForm" autocomplete="off">
           <label for="startSide">確認齒條起點</label>
           <select required id="startSide">
@@ -81,14 +139,16 @@
             <option value="open">開鎖端（可往上鎖方向）</option>
             <option value="closed">閉鎖端（可往開鎖方向）</option>
           </select>
-          <button class="primary" id="enableBtn">啟用實體控制</button>
+          <button type="submit" class="primary" id="enableBtn" disabled>啟用實體控制</button>
+          <p id="enableHint" role="status"></p>
         </form>
-        <p id="enabledNote" hidden>控制已啟用，請逐趟確認位置。停止、斷線或 5 分鐘後須重新確認起點。</p>
+        <p id="enabledNote" role="status" hidden>控制已啟用。啟用時馬達保持停止，請確認位置後再按上鎖或開鎖。停止、斷線或 5 分鐘後須重新確認起點。</p>
         <button id="ledBtn" type="button" disabled aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14M7 18v-6a5 5 0 0 1 10 0v6M12 2v2M3 6l2 2m16-2-2 2M4 21h16"/></svg>
           <span>開啟警示 LED</span>
         </button>
         <p id="ledHint" role="status"></p>
+        </div>
       </section>
       <section class="card info" id="deviceInfo">
         <h2><svg><use href="#battery"/></svg>電池與裝置<span id="power">—</span></h2>

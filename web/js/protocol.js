@@ -1,5 +1,6 @@
 const encoder = new TextEncoder();
 const errors = {
+    audio_unavailable:'音效尚未就緒，請檢查 ESP32 開機紀錄',
     invalid_origin:'請選擇齒條起點',
     check_limits:'請檢查端點按鈕', origin_mismatch:'起點與端點訊號不符',
     local_confirmation_required:'請重新確認起點並啟用實體控制',

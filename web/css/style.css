@@ -160,6 +160,12 @@ footer span {margin:0 5px}
 #stopBtn {margin-top:10px;width:100%;background:#bd2836;color:white;border-color:#ee6471;padding:12px 4px}
 #stopBtn:hover {background:#a11929}
 #demoPanel p {margin-top:12px;font-size:14px;color:#506079}
+#demoPanel h3 {font-size:16px}
+.sound-test {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;margin-bottom:16px;border-bottom:1px solid #dce5f2;font-size:14px}
+.sound-test div {flex:1 1 132px}
+#demoPanel #soundHint {margin-top:4px;font-size:13px}
+#soundBtn {background:#eaf2ff;color:#1055c9;border-color:#b5cffb;padding:12px}
+#soundBtn:enabled:hover {background:#d3e5ff}
 #demoPanel #enabledNote {color:#117660;background:#e5faf4;border-radius:10px;padding:14px}
 #ledBtn {width:100%;margin-top:18px;padding:12px;color:#854600;background:#fff7df;border-color:#f0ca78}
 #ledBtn:enabled:hover {background:#ffe5a8}
@@ -173,3 +179,18 @@ body[data-bench] .lock-actions button:enabled {background:#43e2bd;color:#0e2944}
 @media(prefers-reduced-motion:reduce) {
   *,#arc,#shackle {animation:none!important;transition:none!important}
 }
+
+.servo-confirm {display:flex;gap:9px;align-items:center;background:#fff6df;color:#784500;padding:12px;border-radius:10px;margin:16px 0;font-size:14px}
+#isolated {flex:none;width:18px;height:18px;accent-color:var(--blue)}
+#target {font:bold 24px var(--mono);color:var(--blue);margin-left:8px}
+#degrees {width:100%;accent-color:var(--blue);padding:0;height:32px;margin:6px 0}
+.steps,.marks {display:flex;gap:6px}
+.steps button,.marks button {flex:1;padding:11px 0}
+#tryServo,.marks {margin-top:14px;width:100%}
+#demoPanel #travel {color:#117660;font-weight:700}
+
+#touchPanel p {margin-top:12px;color:#506079;font-size:14px}
+#touchRaw {display:block;margin-top:4px;color:var(--blue);font:bold clamp(22px,4vw,38px) var(--mono);font-variant-numeric:tabular-nums}
+#featureNav {grid-column:1/-1}
+#touchConfig label,#latchConfig label {display:block;margin:12px 0}
+#touchConfig input[type=number],#latchConfig input[type=number] {width:6em;margin-left:10px}
