@@ -92,9 +92,18 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
         await exit;
     });
     await client.connect();
+    assert.equal(client.info.close_enabled,true);
     assert.equal(client.info.firmware_version,'feature-debug-1');
     assert.equal((await client.request({cmd:'ping'})).data.pong,true);
     await assert.rejects(client.request({cmd:'unlock'}), /未知指令/);
     device.dispatchEvent(new Event('gattserverdisconnected'));
     assert.ok(client.closed && !enabled);
+});
+
+test('bench and audio commands respect the line boundary and direct lock is rejected', () => {
+    const chunk = '7f'.repeat(192);
+    const replies = run(bin,cmd(1,'audio_begin',{topic:'1_192'}),cmd(2,'audio_chunk',{topic:chunk}),
+        cmd(3,'audio_chunk',{topic:chunk+'00'}),cmd(4,'bench_close'),cmd(5,'bench_unlock'),cmd(6,'lock'));
+    assert.equal(replies[1].data.topic,chunk);
+    assert.deepEqual(replies.map(r=>r.error ?? r.id),[1,2,'invalid_request',4,5,'unknown_command']);
 });

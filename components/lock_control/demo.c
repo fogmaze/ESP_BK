@@ -116,9 +116,13 @@ static SemaphoreHandle_t mux;
 static demo_t demo = { .raw=UNKNOWN };
 
 
+#include "bench.inc"
+
 void demo_disconnect(void)
 {
     xSemaphoreTake(mux, portMAX_DELAY);
+    if (moving() && !local_motion) halt_core("session_expired");
+    accessories_disconnect();
     disable(&demo, NULL);
     demo.heartbeat = 0;
 
@@ -130,7 +134,27 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     xSemaphoreTake(mux, portMAX_DELAY);
     const char *err = NULL;
     bool touch = !strcmp(cmd, "set_touch");
-    if (touch || !strcmp(cmd, "set_latch")) {
+    int64_t now=esp_timer_get_time()/1000;
+    if (moving() && !local_motion && now>=demo.heartbeat) halt_core("session_expired");
+    if (!strcmp(cmd,"demo_stop")) boot_pending=false;
+    if (!strcmp(cmd,"bench_close")) {
+        err=request_close(now,false);
+    } else if (!strcmp(cmd,"bench_unlock")) {
+        if (!latch_config.enabled) err="latch_disabled";
+        else if (demo.pwm || moving() || demo.fault || now-demo.changed<DEBOUNCE_MS ||
+                 (demo.raw!=CLOSED && demo.raw!=CLEAR))
+            err="check_interlocks";
+        else {
+            demo.heartbeat=now+LINK_MS;
+            begin_unlock(demo.raw);
+        }
+    } else if (!strcmp(cmd,"demo_stop") && moving()) halt_core(NULL);
+    else if (!strcmp(cmd,"demo_stop")) { disable(&demo,NULL); }
+    else if (moving() && strcmp(cmd,"demo_state")) err="mechanism_busy";
+    else if (!strncmp(cmd,"audio_",6) || !strcmp(cmd,"set_volume") || !strcmp(cmd,"set_economy") || !strcmp(cmd,"set_battery")) {
+        if (demo.pwm) err="stop_pwm_first";
+        else { xSemaphoreGive(mux); err=accessory_command(cmd,topic); xSemaphoreTake(mux,portMAX_DELAY); }
+    } else if (touch || !strcmp(cmd, "set_latch")) {
         feature_config_t next;
         if (!parse_config(touch, topic, &next)) err = "invalid_config";
         else if (demo.pwm) err = "stop_pwm_first";
@@ -150,6 +174,10 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
         err = remote(&demo, cmd, topic, esp_timer_get_time()/1000);
     touch_state_t reading = touch_state;
     demo_t s = demo;
+    const char *state_name=reported_phase(now);
+    enum phase snapshot=phase;
+    bool cycle_pwm=snapshot==ENGAGE || ((snapshot==RELEASE || snapshot==RELEASE_TO_CLOSE) && deadline!=0);
+    if (cycle_pwm) s.angle=snapshot==ENGAGE ? latch_config.first : latch_config.second;
     xSemaphoreGive(mux);
     if (err) return err;
     uint32_t raw;
@@ -159,13 +187,15 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
         snprintf(count, sizeof(count), "%lu", (unsigned long)raw);
     snprintf(data, capacity,
         "{"
+        "\"phase\":\"%s\",\"adc\":%d,\"mv\":%d,\"pct\":%d,\"eco\":%d,\"volume\":%d,"
         "\"touch_cfg\":[%u,%u,%u],\"latch_cfg\":[%u,%u,%u],\"baseline\":%.0f,\"touch_active\":%s,\"warning_led\":%s,"
         "\"touch_raw\":%s,\"angle\":%d,\"pwm\":%s,\"limit_open\":%s,\"limit_closed\":%s,\"fault\":\"%s\"}",
+        state_name,battery_raw(),battery_mv(),battery_percent(),economy_enabled(),audio_volume(),
         touch_config.enabled, touch_config.first, touch_config.second,
         latch_config.enabled, latch_config.first, latch_config.second,
         reading.baseline, reading.active ? "true":"false",
         reading.light_until > esp_timer_get_time()/1000 ? "true":"false",
-        count, s.angle, s.pwm ? "true":"false", s.raw & OPEN ? "true":"false",
+        count, s.angle, (s.pwm || cycle_pwm) ? "true":"false", s.raw & OPEN ? "true":"false",
         s.raw & CLOSED ? "true":"false", s.fault ? s.fault : "");
     return NULL;
 }
@@ -181,14 +211,17 @@ static void control_demo(void *unused)
     ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 1000));
     bool led = false;
+    unsigned period_us=1000;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         xSemaphoreTake(mux, portMAX_DELAY);
         sample(&demo, read_limits(), esp_timer_get_time()/1000);
         // Commit power and direction before a stop/disconnect can invalidate the sample.
-        drive_servo(demo.pwm ? demo.angle : 0);
+        if (!moving()) drive_servo(demo.pwm ? demo.angle : 0);
         static int64_t next_sample;
         int64_t now = esp_timer_get_time()/1000;
+        tick_core(now);
+        operator_inputs(now);
         if (now >= next_sample) {
             next_sample = now + 20;
             uint32_t raw = 0;
@@ -199,8 +232,13 @@ static void control_demo(void *unused)
             if (raw && was_active != touch_state.active)
                 printf("D27 %s\n", touch_state.active ? "touch" : "release");
         }
+        unsigned next_period=economy_enabled() && !demo.pwm && !moving() ? 10000 : 1000;
         bool light = touch_state.light_until > now;
         xSemaphoreGive(mux);
+        if (next_period!=period_us) {
+            ESP_ERROR_CHECK(esp_timer_restart(timer,next_period));
+            period_us=next_period;
+        }
         if (light != led) {
             ESP_ERROR_CHECK(gpio_set_level(BK_WARNING_LED, light));
             led = light;
@@ -213,6 +251,9 @@ void demo_start(void)
     mux = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(mux ? ESP_OK : ESP_ERR_NO_MEM);
     lock_control_init();
+    gpio_config_t inputs={.pin_bit_mask=(1ULL<<4)|(1ULL<<33),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&inputs));
+    accessories_start();
     touch_ready = start_touch() == ESP_OK;
     ESP_ERROR_CHECK(nvs_open("feature_debug", NVS_READWRITE, &settings));
     load_config("touch", true, &touch_config);

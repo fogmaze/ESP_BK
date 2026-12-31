@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>BK_ESP 車鎖管理</title>
   <link rel="stylesheet" href="css/style.css?v=console2">
-  <script type="module" src="js/app.js?v=overview1"></script>
+  <script type="module" src="js/app.js?v=bidirectional1"></script>
 </head>
 <body>
 <header><div class="frame mast"><strong>BK_ESP</strong><span>車鎖管理</span></div></header>
@@ -25,7 +25,7 @@
   </section>
   <p id="message" role="status"></p>
   <div class="workspace">
-    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button></nav>
+    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button><button data-page="core">鎖芯控制</button><button data-page="speaker">喇叭控制</button><button data-page="battery">電池電量</button></nav>
     <div class="content">
       <section id="touch">
         <div class="title"><small>D27 ／ D13</small><h2>電容感測與警示</h2></div>
@@ -36,6 +36,20 @@
           <p>儲存時先放開感應片以建立基準。每次確認放開後，警示燈會重新計時。</p>
           <button class="primary">儲存警示設定</button>
         </fieldset></form></article>
+      </section>
+      <section id="core" hidden>
+        <article><h2>鎖芯控制</h2><p>位置未知時可直接選擇開鎖或關鎖；D4 雙擊預設往開鎖端尋位。</p>
+        <p id="closeSupport"></p><p id="travel"></p><button id="unlock">開鎖</button> <button id="arm">關鎖</button> <button id="halt">停止</button></article>
+      </section>
+      <section id="speaker" hidden>
+        <article><h2>喇叭與傾倒警報</h2><label>用途<select id="slot"><option value="1">D4 喇叭</option><option value="2">上鎖傾倒警報</option></select></label>
+        <label>音檔（最多 2 秒，重新開機需再上傳）<input id="clip" type="file" accept="audio/*"></label><button id="upload">上傳音檔</button>
+        <label>音量（0–100%）<input id="volume" type="number" min="0" max="100" required></label><button id="gain">儲存音量</button></article>
+      </section>
+      <section id="battery" hidden>
+        <article><h2>D34 電池量測</h2><p id="batteryReading"></p>
+        <label>目前電表讀值（mV）<input id="reference" type="number"></label><label>空電參考（mV）<input id="empty" type="number"></label><label>滿電參考（mV）<input id="full" type="number"></label>
+        <button id="calibrate">依目前讀值校準</button> <button id="economy">切換省電取樣</button></article>
       </section>
       <section id="latch" hidden>
         <div class="title"><small>D14 ／ SG90</small><h2>卡榫角度設定</h2></div>

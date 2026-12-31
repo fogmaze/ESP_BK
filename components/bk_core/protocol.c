@@ -51,7 +51,7 @@ static bool identifier(const char **cursor, char *out, size_t cap)
     return true;
 }
 
-typedef struct { uint32_t id; char cmd[40]; char topic[24]; } request_t;
+typedef struct { uint32_t id; char cmd[40]; char topic[385]; } request_t;
 
 static bool parse(const char *p, request_t *r)
 {
@@ -94,16 +94,16 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         return;
     }
     if (r.id > s->demo_last_id) s->demo_last_id = r.id;
-    bool parameter = !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") || !strcmp(r.cmd,"demo_servo");
+    bool parameter = !strcmp(r.cmd,"audio_begin") || !strcmp(r.cmd,"audio_chunk") || !strcmp(r.cmd,"set_volume") || !strcmp(r.cmd,"set_economy") || !strcmp(r.cmd,"set_battery") || !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") || !strcmp(r.cmd,"demo_servo");
     if (*r.topic && !parameter) {
         bk_error(emit, r.id, "invalid_topic");
     } else if (!strcmp(r.cmd,"ping")) {
         bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"pong\":true}}", r.id);
     } else if (!strcmp(r.cmd,"get_info")) {
         bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"feature-debug-1\","
-                "\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
+                "\"close_enabled\":true,\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
                 "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
-    } else if (parameter || !strcmp(r.cmd,"demo_state") || !strcmp(r.cmd,"demo_stop")) {
+    } else if (parameter || !strcmp(r.cmd,"bench_close") || !strcmp(r.cmd,"bench_unlock") || !strcmp(r.cmd,"demo_state") || !strcmp(r.cmd,"demo_stop")) {
         char data[512];
         const char *err = s->demo(r.cmd, r.topic, data, sizeof(data));
         if (err) bk_error(emit, r.id, err);

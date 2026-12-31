@@ -80,3 +80,15 @@ void drive_servo(int angle)
     static int previous;
     apply_servo_output(&previous, angle, power_level, servo_angle);
 }
+void drive_core(int direction)
+{
+    static int previous;
+    if (direction == previous) return;
+    ESP_ERROR_CHECK(gpio_set_level(BK_IN3, 0));
+    ESP_ERROR_CHECK(gpio_set_level(BK_IN4, 0));
+#ifdef BK_MOTOR_POWER_ACTIVE_LEVEL
+    power_level(direction ? BK_MOTOR_POWER_ACTIVE_LEVEL : !BK_MOTOR_POWER_ACTIVE_LEVEL);
+#endif
+    if (direction) ESP_ERROR_CHECK(gpio_set_level(direction > 0 ? BK_IN4 : BK_IN3, 1));
+    previous = direction;
+}

@@ -34,11 +34,11 @@ static struct {
 } out;
 
 
-static void reset_stream(void)
+static void reset_stream(bool stop_motion)
 {
     memset(&out, 0, sizeof(out));
     bk_session_reset(&session);
-    demo_disconnect();
+    if (stop_motion) demo_disconnect();
     session.demo = demo_request;
     notify_enabled = false;
     ble_npl_callout_stop(&pump);
@@ -70,7 +70,7 @@ static void drain(struct ble_npl_event *event)
     if (!notify_enabled) return;
     if (out.overflow || out.retries >= 100) {
         ESP_LOGW(TAG, "TX backlog, disconnecting");
-        reset_stream();
+        reset_stream(true);
         ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
         return;
     }
@@ -132,18 +132,18 @@ static int gap_event(struct ble_gap_event *e, void *arg)
             advertise();
             break;
         }
-        reset_stream();
+        reset_stream(false);
         connection = e->connect.conn_handle;
         ESP_LOGI(TAG, "Connected: %u", connection);
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (e->subscribe.conn_handle == connection && e->subscribe.attr_handle == tx_handle) {
-            if (!e->subscribe.cur_notify) reset_stream();
+            if (!e->subscribe.cur_notify) reset_stream(true);
             else notify_enabled = true;
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        reset_stream();
+        reset_stream(true);
         connection = BLE_HS_CONN_HANDLE_NONE;
         ESP_LOGI(TAG, "Disconnected (%d)", e->disconnect.reason);
         advertise();
@@ -180,7 +180,7 @@ static void on_sync(void)
 
 static void on_reset(int reason)
 {
-    reset_stream();
+    reset_stream(true);
     connection = BLE_HS_CONN_HANDLE_NONE;
     ESP_LOGW(TAG, "Host reset: %d", reason);
 }

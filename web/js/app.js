@@ -1,5 +1,5 @@
 import {BluetoothLink} from './ble.js';
-import {Client} from './protocol.js';
+import {Client} from './protocol.js?v=lock-diagnostics1';
 
 const el = id => document.getElementById(id);
 const show = (id, value) => { el(id).textContent = value ?? '—'; };
@@ -13,6 +13,11 @@ const faultLabels = {both_limits:'兩端同時觸發', unexpected_limit:'端點�
 function mechanismStatus(s) {
     if (!s) return '等待裝置回報';
     if (s.fault || (s.limit_open && s.limit_closed)) return '故障停機';
+    if (s.phase === 'unknown') return '鎖芯位置未知';
+    if (s.phase === 'closed') return '已到閉鎖端，卡榫未確認';
+    if (s.phase === 'unlocked') return '已開鎖';
+    if (s.phase === 'locked') return '上鎖流程完成';
+    if (s.phase && s.phase !== 'idle') return '機構動作中';
     if (s.pwm) return '卡榫校正中';
     if (s.limit_open) return '開鎖端觸發';
     if (s.limit_closed) return '閉鎖端觸發，卡榫位置未確認';
@@ -22,6 +27,9 @@ function mechanismStatus(s) {
 function display(next) {
     const previous = state;
     state = next;
+    show('travel', next && ({unknown:'鎖芯位置未知',closed:'已到閉鎖端，卡榫未確認',unlocked:'已開鎖',idle:mechanismStatus(next),closing:'鎖芯閉合中',check_closed:'複查閉鎖端',engage:'卡榫卡入中',locked:'上鎖流程完成',release:'卡榫退出中',release_to_close:'關鎖前退出卡榫',opening:'鎖芯開啟中',check_open:'複查開鎖端'}[next.phase]));
+    show('batteryReading', next && `ADC ${next.adc ?? '—'} ／ ${next.mv || '—'} mV ／ ${next.pct >= 0 ? next.pct + '%' : '待校準'} ／ ${next.eco ? '省電' : '一般'}取樣`);
+    if (next?.volume !== previous?.volume) el('volume').value = next?.volume ?? '';
     show('mechanism', mechanismStatus(next));
     for (const [key, toggle, a, b] of configurations) {
         const values = next?.[key + '_cfg'];
@@ -46,13 +54,24 @@ function display(next) {
 function controls() {
     const busy = !state || !!pending;
     for (const [key] of configurations) el(key + 'Form').elements[0].disabled = busy || state.pwm;
+    for (const id of ['arm','unlock','upload','gain','calibrate','economy']) el(id).disabled = busy || state.pwm;
+    el('arm').disabled = el('unlock').disabled = busy;
+    const supportsClose = client?.info?.close_enabled;
+    show('closeSupport', !state ? '等待裝置連線' : supportsClose === false ? '此韌體支援開鎖與停止，關鎖未啟用。' :
+        supportsClose === true ? '此韌體支援開鎖、關鎖與停止。' : '此韌體未回報關鎖能力，操作結果以裝置回覆為準。');
+    el('halt').disabled = !state;
+    for (const button of document.querySelectorAll('[data-page]')) {
+        const inTravel = state && !['idle','unknown','closed','locked','unlocked'].includes(state.phase);
+        button.disabled = !!pending || (inTravel && button.dataset.page !== 'core') ||
+            (!!state?.pwm && !inTravel && button.dataset.page !== 'latch');
+    }
     const canTest = !busy && state.latch_cfg[0] && !state.fault && !state.limit_open && !state.limit_closed;
     el('isolated').disabled = !state;
     el('target').disabled = el('useIn').disabled = el('useOut').disabled = busy;
     el('try').disabled = !canTest || !el('isolated').checked;
     el('markIn').disabled = el('markOut').disabled = !canTest || !el('isolated').checked || !tested || tested !== state.angle;
     el('stop').disabled = !state;
-    document.querySelector('[data-page="touch"]').disabled = !!state?.pwm || !!pending;
+
 }
 
 function reset(reason) {
@@ -162,3 +181,31 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden && state) client?.close('頁面已隱藏，測試台連線已中斷');
 });
 reset('');
+
+el('arm').onclick = () => action('bench_close', undefined, '已請求關鎖');
+el('unlock').onclick = () => action('bench_unlock', undefined, '已請求開鎖');
+el('halt').onclick = () => action('demo_stop', undefined, '已停止鎖芯動作');
+el('gain').onclick = () => el('volume').reportValidity() && action('set_volume', el('volume').value, '已儲存音量');
+el('calibrate').onclick = () => action('set_battery', ['reference','empty','full'].map(id => el(id).value).join('_'), '已儲存校準');
+el('economy').onclick = () => action('set_economy', state.eco ? '0' : '1', '已更新取樣模式');
+el('upload').onclick = async () => {
+    const link = client, file = el('clip').files[0], slot = el('slot').value;
+    if (!file || file.size > 2000000) return show('message','請選取兩秒以內、低於 2 MB 的音檔');
+    const job = {};
+    pending = job;
+    controls();
+    try {
+        const context = new OfflineAudioContext(1, 16000, 8000);
+        const buffer = await context.decodeAudioData(await file.arrayBuffer());
+        if (!buffer.length || buffer.length > 16000) throw Error('音檔長度須在兩秒內');
+        const pcm = buffer.getChannelData(0);
+        await link.request({cmd:'audio_begin',topic:slot + '_' + pcm.length});
+        for (let i=0; i<pcm.length; i+=192) {
+            if (pending !== job) throw Error('上傳已中止');
+            const topic = Array.from(pcm.subarray(i,i+192), v => (Math.round(Math.max(-1,Math.min(1,v))*127)&255).toString(16).padStart(2,'0')).join('');
+            await link.request({cmd:'audio_chunk',topic});
+            show('message', '上傳 ' + Math.min(100, Math.round((i+192)*100/pcm.length)) + '%');
+        }
+    } catch (error) { if (client===link) show('message', error.message); }
+    finally { if (pending===job) { pending=null; controls(); } }
+};
