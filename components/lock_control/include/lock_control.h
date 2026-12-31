@@ -1,3 +1,8 @@
 #pragma once
-void lock_control_bench_init(void);
-void lock_control_bench(void);
+#include <stdint.h>
+#include <stdbool.h>
+
+enum position { CLEAR, OPEN, CLOSED, INVALID, UNKNOWN };
+void lock_control_init(void);
+enum position read_limits(void);
+void drive_servo(int angle);

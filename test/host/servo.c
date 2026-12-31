@@ -21,7 +21,7 @@ static void output(const char *line, size_t len)
 static void send(bk_session_t *s, const char *line, const char *expected)
 {
     reply[0] = 0;
-    bk_receive(s, (const uint8_t*)line, strlen(line), 25, output);
+    bk_receive(s, (const uint8_t*)line, strlen(line), output);
     assert(strstr(reply, expected));
 }
 
@@ -36,14 +36,10 @@ int main(void)
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++)
         assert(!strcmp(remote(&d, "demo_servo", invalid[i], 25), "invalid_angle"));
     assert(!d.pwm);
-#ifdef BK_FEATURE_DEBUG
     send(&s, "{\"cmd\":\"get_info\",\"id\":1}\n", "feature-debug-1");
-#else
-    send(&s, "{\"cmd\":\"get_info\",\"id\":1}\n", "servo-demo-3");
-#endif
     send(&s, "{\"cmd\":\"demo_forward\",\"id\":2}\n", "unknown_command");
     send(&s, "{\"cmd\":\"demo_servo\",\"topic\":\"45\",\"id\":3}\n", "\"ok\":true");
-    assert(d.angle == 45 && !d.motor && !d.enabled);
+    assert(d.angle == 45);
     send(&s, "{\"cmd\":\"demo_servo\",\"topic\":\"90\",\"id\":3}\n", "duplicate_id");
     sample(&d, CLEAR, 625);
     assert(d.pwm && d.angle == 45);

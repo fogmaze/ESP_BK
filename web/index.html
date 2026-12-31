@@ -1,190 +1,58 @@
 <!doctype html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>BK_ESP · 電子車輪鎖</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="css/style.css?v=touch1">
-  <script type="module" src="js/app.js?v=features1"></script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BK_ESP 車鎖管理</title>
+  <link rel="stylesheet" href="css/style.css?v=console2">
+  <script type="module" src="js/app.js?v=overview1"></script>
 </head>
 <body>
-  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="bt" viewBox="0 0 24 24"><path d="m5 5 14 14-7 4V1l7 5L5 19"/></symbol>
-    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
-    <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></symbol>
-    <symbol id="unlock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
-    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
-    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
-    <symbol id="battery" viewBox="0 0 24 24"><rect x="1" y="6" width="19" height="12" rx="3"/><path d="M23 10v4m-18-4v4m4-4v4"/></symbol>
-    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
-    <symbol id="send" viewBox="0 0 24 24"><path d="m3 3 18 9-18 9 3-9zM6 12h14"/></symbol>
-  </svg>
-  <header>
-    <div class="wrap bar">
-      <div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
-        <rect width="36" height="36" rx="11" fill="#1461ee"/>
-        <path d="M20 7a11 11 0 1 0 8.7 14M28 15l-4-6" stroke="white" fill="none" stroke-width="3.5"/>
-        <path d="M14 16a4 4 0 0 1 8 0v6h-8z" fill="white"/></svg>
-        BK_ESP<span>電子車輪鎖</span>
-      </div>
-      <div class="actions">
-        <span class="dot" id="connection" role="status">未連線</span>
-        <button id="connect" class="primary"><svg><use href="#bt"/></svg><span>連接裝置</span></button>
-      </div>
-    </div>
-  </header>
-  <main class="wrap">
-    <div class="headline">
-      <h1>裝置總覽</h1>
-      <span id="mode" hidden></span>
-      <div class="actions">
-        <button id="preview"><svg><use href="#play"/></svg><span>離線預覽</span></button>
-        <button id="refreshBtn" aria-label="重新取得狀態" title="重新取得狀態" disabled><svg><use href="#refresh"/></svg></button>
-      </div>
-    </div>
-    <div id="notice" role="alert" hidden></div>
-    <div class="overview">
-      <section class="lock card">
-        <div class="dial" aria-hidden="true">
-          <svg viewBox="0 0 240 240">
-            <circle r="113" cx="120" cy="120" stroke="#6d89aa" stroke-dasharray="1 5" stroke-width="6" pathLength="540"/>
-            <circle r="96" cx="120" cy="120" stroke="#344969" stroke-width="8"/>
-            <circle id="arc" r="96" cx="120" cy="120" stroke="currentColor" stroke-width="8" stroke-linecap="round"
-                    pathLength="100" stroke-dasharray="100" transform="rotate(-90 120 120)"/>
-            <circle r="80" cx="120" cy="120" stroke="#365677"/>
-            <g stroke="#f1f8ff" stroke-width="6" stroke-linecap="round">
-              <path id="shackle" d="M99 111V97a21 21 0 0 1 42 0v14"/>
-              <rect x="87" y="111" width="66" height="50" rx="12" fill="#162d50"/>
-              <path stroke="currentColor" d="M120 132v10"/><circle cx="120" cy="131" r="2" stroke="currentColor"/>
-            </g>
-          </svg>
-        </div>
-        <div class="lock-copy">
-          <span class="small" id="lockLabel">鎖具狀態</span>
-          <h2 id="lockState" aria-live="polite">等待連線</h2>
-          <p id="hint">連接 BK_ESP 或使用離線預覽</p>
-          <div class="lock-actions">
-            <button id="unlockBtn" disabled><svg><use href="#unlock"/></svg><span>開鎖</span></button>
-            <button id="lockBtn" disabled><svg><use href="#lock"/></svg><span>上鎖</span></button>
-          </div>
-          <button id="stopBtn" hidden>■　立即停止</button>
-        </div>
+<header><div class="frame mast"><strong>BK_ESP</strong><span>車鎖管理</span></div></header>
+<main class="frame">
+  <section class="hardware">
+    <div class="heading"><h1>硬體資訊</h1><div class="actions"><span id="connection">未連線</span><button id="connect">連接裝置</button></div></div>
+    <p>機構狀態　<strong id="mechanism">等待裝置回報</strong></p>
+    <dl class="metrics">
+      <div><dt>開鎖端 D32</dt><dd id="openLimit">—</dd></div>
+      <div><dt>閉鎖端 D23</dt><dd id="closedLimit">—</dd></div>
+      <div><dt>SG90 指令角度</dt><dd id="angle">—</dd></div>
+      <div><dt>PWM 輸出</dt><dd id="pwm">—</dd></div>
+      <div><dt>感應片 D27</dt><dd id="active">—</dd></div>
+      <div><dt>警示燈 D13</dt><dd id="light">—</dd></div>
+    </dl>
+    <p role="status" id="fault"></p>
+    <dl class="facts"><div><dt>開發板配置</dt><dd>ESP32 DevKit V1</dd></div><div><dt>裝置名稱</dt><dd id="name">—</dd></div><div><dt>韌體版本</dt><dd id="version">—</dd></div><div><dt>BLE 連線</dt><dd id="security">—</dd></div></dl>
+  </section>
+  <p id="message" role="status"></p>
+  <div class="workspace">
+    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button></nav>
+    <div class="content">
+      <section id="touch">
+        <div class="title"><small>D27 ／ D13</small><h2>電容感測與警示</h2></div>
+        <article><h3>即時感測</h3><dl class="metrics"><div><dt>原始計數</dt><dd id="raw">—</dd></div><div><dt>基準計數</dt><dd id="baseline">—</dd></div></dl></article>
+        <article><h3>警示設定</h3><form id="touchForm"><fieldset disabled>
+          <label class="check"><input type="checkbox" id="touchEnabled">啟用放開亮燈</label>
+          <div class="inputs"><label>觸碰降幅（%）<input type="number" id="drop" min="5" max="75" required></label><label>亮燈時間（秒）<input type="number" id="seconds" min="1" max="60" required></label></div>
+          <p>儲存時先放開感應片以建立基準。每次確認放開後，警示燈會重新計時。</p>
+          <button class="primary">儲存警示設定</button>
+        </fieldset></form></article>
       </section>
-      <nav class="card" id="featureNav" aria-label="功能除錯頁" hidden>
-        <button id="touchTab">電容感測與警示</button>
-        <button id="latchTab">卡榫角度設定</button>
-      </nav>
-      <section class="card info" id="touchPanel" hidden>
-        <h2>D27 電容觸控測試</h2>
-        <p>目前原始計數</p>
-        <strong id="touchRaw">—</strong>
-        <form id="touchConfig" hidden>
-          <label><input type="checkbox" id="touchEnabled"> 啟用放開亮燈</label>
-          <label>觸碰門檻（低於基準的百分比）<input id="dropPct" type="number" min="5" max="75" required></label>
-          <label>亮燈秒數<input id="lightSec" type="number" min="1" max="60" required></label>
-          <p>儲存或重新上電時，請先放開觸控片以建立基準。</p>
-          <button>儲存電容設定</button>
-          <p id="touchStatus"></p>
-        </form>
-        <p>先觀察未觸碰時的數值，再觸碰並放開感應片，比較讀值變化。</p>
-      </section>
-      <section class="card info" id="demoPanel" hidden>
-        <div id="servoPanel" hidden>
-          <h2>SG90 卡榫校正</h2>
-          <form id="latchConfig" hidden>
-            <label><input type="checkbox" id="latchEnabled"> 啟用卡榫校正</label>
-            <label>卡入角度（°）<input id="engageDeg" type="number" min="45" max="135" required></label>
-            <label>退出角度（°）<input id="releaseDeg" type="number" min="45" max="135" required></label>
-            <button>儲存卡榫設定</button>
-            <p id="latchStatus"></p>
-            <button type="button" id="selectIn">選用已存卡入角度</button>
-            <button type="button" id="selectOut">選用已存退出角度</button>
-          </form>
-          <p>僅限隔離測試台。先空載確認方向，靠近卡榫位置時用 1° 微調。卡住或異響時立即切斷外部電源。</p>
-          <label class="servo-confirm"><input id="isolated" type="checkbox" autocomplete="off">已拆離車輪、斷開 N20，確認卡榫可自由活動</label>
-          <label for="degrees">目標角度 <output id="target">90°</output></label>
-          <input id="degrees" type="range" min="45" max="135" value="90" autocomplete="off">
-          <div class="steps">
-            <button data-step="-5">−5°</button><button data-step="-1">−1°</button>
-            <button data-step="0">90°</button>
-            <button data-step="1">+1°</button><button data-step="5">+5°</button>
-          </div>
-          <p id="servoMode"></p>
-          <button id="tryServo" class="primary" disabled>試轉至 90°</button>
-          <p id="servoHint" role="status"></p>
-          <div class="marks">
-            <button id="markOut" disabled>記錄退出</button>
-            <button id="markIn" disabled>記錄卡入</button>
-          </div>
-          <p id="travel" aria-live="polite"></p>
-        </div>
-        <div id="motorPanel">
-        <h2>實體展示</h2>
-        <div class="sound-test">
-          <button id="soundBtn" type="button" disabled aria-describedby="soundHint">
-            <svg aria-hidden="true"><use href="#play"/></svg><span>播放音效</span>
-          </button>
-          <button id="toneBtn" type="button" hidden disabled aria-describedby="soundHint">
-            <svg aria-hidden="true"><use href="#pulse"/></svg><span>1 kHz 測試音</span>
-          </button>
-          <div><strong id="soundSource">ding.mp3 · 單聲道</strong><p id="soundHint" role="status"></p></div>
-        </div>
-        <h3>N20 馬達控制</h3>
-        <p>僅限拆離車輪的測試台。保持卡榫退出，雙手離開齒條。單趟最長 3.5 秒。SG90 請保持斷電，校正需改燒 servo-demo。</p>
-        <form id="demoForm" autocomplete="off">
-          <label for="startSide">確認齒條起點</label>
-          <select required id="startSide">
-            <option value="">請目視確認位置</option>
-            <option value="open">開鎖端（可往上鎖方向）</option>
-            <option value="closed">閉鎖端（可往開鎖方向）</option>
-          </select>
-          <button type="submit" class="primary" id="enableBtn" disabled>啟用實體控制</button>
-          <p id="enableHint" role="status"></p>
-        </form>
-        <p id="enabledNote" role="status" hidden>控制已啟用。啟用時馬達保持停止，請確認位置後再按上鎖或開鎖。停止、斷線或 5 分鐘後須重新確認起點。</p>
-        <button id="ledBtn" type="button" disabled aria-pressed="false">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18h14M7 18v-6a5 5 0 0 1 10 0v6M12 2v2M3 6l2 2m16-2-2 2M4 21h16"/></svg>
-          <span>開啟警示 LED</span>
-        </button>
-        <p id="ledHint" role="status"></p>
-        </div>
-      </section>
-      <section class="card info" id="deviceInfo">
-        <h2><svg><use href="#battery"/></svg>電池與裝置<span id="power">—</span></h2>
-        <div class="battery"><strong id="percent">—</strong><span>%</span><span id="voltage">— V</span></div>
-        <div class="track"><div id="charge"></div></div>
-        <dl>
-          <div><dt>電量分級</dt><dd id="grade">—</dd></div>
-          <div><dt>Keyless</dt><dd id="keyless">—</dd></div>
-          <div><dt>連線加密</dt><dd id="encrypted">—</dd></div>
-          <div><dt>設備綁定</dt><dd id="bonded">—</dd></div>
-          <div><dt>身分驗證</dt><dd id="auth">—</dd></div>
-          <div><dt>韌體版本</dt><dd id="version">—</dd></div>
-        </dl>
+      <section id="latch" hidden>
+        <div class="title"><small>D14 ／ SG90</small><h2>卡榫角度設定</h2></div>
+        <article><h3>角度設定</h3><form id="latchForm"><fieldset disabled>
+          <label class="check"><input type="checkbox" id="latchEnabled">啟用卡榫校正</label>
+          <div class="inputs"><label>卡入角度（°）<input type="number" id="engage" min="45" max="135" required></label><label>退出角度（°）<input type="number" id="release" min="45" max="135" required></label></div>
+          <p>儲存後可在下方選用角度試轉。</p><button class="primary">儲存卡榫設定</button>
+        </fieldset></form></article>
+        <article><h3>測試台校正</h3>
+          <label class="check caution"><input type="checkbox" id="isolated" disabled>已拆離車輪、斷開 N20，並確認卡榫可自由活動</label>
+          <div class="actions"><button id="useIn">選用卡入角度</button><button id="useOut">選用退出角度</button></div>
+          <label>試轉角度（°）<input id="target" type="number" min="45" max="135" value="90" required></label>
+          <div class="actions"><button class="primary" id="try">試轉並保持</button><button id="stop">立即停止</button></div>
+          <div class="actions"><button id="markIn">記錄為卡入角度</button><button id="markOut">記錄為退出角度</button></div>
+        </article>
       </section>
     </div>
-    <section class="card signals">
-      <h2><svg><use href="#pulse"/></svg>硬體訊號<span id="revision">REV —</span></h2>
-      <div id="signals"></div>
-      <div id="faults" hidden></div>
-    </section>
-    <section class="card console">
-      <div class="console-head">
-        <h2><svg><use href="#terminal"/></svg>通訊終端</h2>
-        <span id="rtt"></span>
-        <button id="ping" disabled>Ping</button>
-        <button id="clear">清除</button>
-      </div>
-      <div id="log" tabindex="0" aria-label="BLE 收發紀錄" role="log"></div>
-      <form id="command">
-        <span aria-hidden="true">❯</span>
-        <input id="json" aria-label="JSON 指令，自動加入 id" autocomplete="off" spellcheck="false"
-               placeholder='{"cmd":"get_battery"}' maxlength="512" disabled>
-        <button class="primary" id="sendBtn" disabled><svg><use href="#send"/></svg>送出</button>
-      </form>
-    </section>
-    <footer>BK_ESP <span>·</span> BLE UART <span>·</span> JSON Lines</footer>
-  </main>
-</body>
-</html>
+  </div>
+</main>
+</body></html>

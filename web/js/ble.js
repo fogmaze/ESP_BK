@@ -4,7 +4,7 @@ export const SERVICE = uuid(1), RX = uuid(2), TX = uuid(3);
 export class BluetoothLink {
     async open(onBytes, onDisconnect) {
         if (!window.isSecureContext || !navigator.bluetooth) {
-            throw Error('請在支援 Web Bluetooth 的瀏覽器使用 HTTPS 或 localhost，或先試用離線預覽。');
+            throw Error('請在支援 Web Bluetooth 的瀏覽器使用 HTTPS 或 localhost。');
         }
         const device = await navigator.bluetooth.requestDevice({
             filters: [{ namePrefix: 'BK_ESP', services: [SERVICE] }]

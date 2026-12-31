@@ -16,10 +16,12 @@
 | [docs/hardware.md](docs/hardware.md) | GPIO、接線、電池量測電路與充電 |
 | [docs/protocol.md](docs/protocol.md) | BLE 授權、指令、狀態同步、管理網頁與設定 |
 | [docs/status.md](docs/status.md) | 當前版本、驗證摘要、阻塞事項與下一步 |
-| [USB 測試](docs/bench.md) · [BLE 測試](docs/demo.md) | 依測試環境查閱操作步驟 |
+| [BLE 測試](docs/demo.md) | 依測試環境查閱操作步驟 |
 | [工作日誌](docs/journal.md) | 僅在追查歷史決策、量測或除錯時查閱 |
 
 ## 開發原則
+
+- **單一韌體版本。** 專案只維護目前版本（現為 `feature-debug-1`）。新增功能直接整合至同一個建置環境，同步更新網頁、協定、測試與文件。淘汰的實作與相容分支從工作樹移除，歷史版本由 Git 保存。
 
 - **先確認現況。** 開工前檢查相關原始碼、設定與測試。設計文件描述產品需求與設計方向，實作進度以專案檔案和驗證結果為準。
 - **依任務範圍工作。** 文件、韌體、管理網頁與燒錄分開處理。文件任務只更新文件。
@@ -43,7 +45,7 @@
 
 | 項目 | 初始設定 |
 | --- | --- |
-| 開發板與環境 | ESP32 DevKit V1，PlatformIO `esp32doit-devkit-v1` |
+| 開發板與環境 | ESP32 DevKit V1，PlatformIO 環境 `feature-debug` |
 | 平台與框架 | `espressif32`、`espidf` |
 | 開發方式 | C、ESP-IDF 原生 API、FreeRTOS、CMake 元件 |
 
@@ -51,8 +53,8 @@
 
 | 操作 | 命令 |
 | --- | --- |
-| 建置韌體 | `pio run -e esp32doit-devkit-v1` |
-| 檢查或調整 ESP-IDF 設定 | `pio run -e esp32doit-devkit-v1 -t menuconfig` |
+| 建置韌體 | `pio run -e feature-debug` |
+| 檢查或調整 ESP-IDF 設定 | `pio run -e feature-debug -t menuconfig` |
 
 不要手動修改 `.pio/` 內的建置產物。建置成功只能確認程式通過編譯與連結。整合 BLE、LittleFS 與省電功能前，先核對 ESP-IDF 版本、BLE HID 相容性、實際 Flash 容量與音檔大小，再規劃 `sdkconfig.defaults`、分割表及檔案系統映像。
 

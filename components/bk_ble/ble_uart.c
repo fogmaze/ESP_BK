@@ -1,8 +1,6 @@
 #include "bk_ble.h"
 #include "bk_protocol.h"
-#ifdef BK_PHYSICAL_DEMO
 #include "demo.h"
-#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nimble/nimble_port.h"
@@ -35,19 +33,13 @@ static struct {
     bool overflow;
 } out;
 
-static uint64_t now_ms(void)
-{
-    return esp_timer_get_time() / 1000;
-}
 
 static void reset_stream(void)
 {
     memset(&out, 0, sizeof(out));
     bk_session_reset(&session);
-#ifdef BK_PHYSICAL_DEMO
     demo_disconnect();
     session.demo = demo_request;
-#endif
     notify_enabled = false;
     ble_npl_callout_stop(&pump);
 }
@@ -68,16 +60,14 @@ static void enqueue(const char *line, size_t n)
 
 static void schedule(void)
 {
-    if (!ble_npl_callout_is_active(&pump) && (out.used || session.next_ms || out.overflow)) {
-        unsigned delay = out.used || out.overflow ? 10 : 50;
-        ble_npl_callout_reset(&pump, ble_npl_time_ms_to_ticks32(delay));
+    if (!ble_npl_callout_is_active(&pump) && (out.used || out.overflow)) {
+        ble_npl_callout_reset(&pump, ble_npl_time_ms_to_ticks32(10));
     }
 }
 
 static void drain(struct ble_npl_event *event)
 {
     if (!notify_enabled) return;
-    bk_tick(&session, now_ms(), enqueue);
     if (out.overflow || out.retries >= 100) {
         ESP_LOGW(TAG, "TX backlog, disconnecting");
         reset_stream();
@@ -113,7 +103,7 @@ static int access_uart(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     struct ble_gap_conn_desc desc;
     if (!ble_gap_conn_find(conn, &desc)) session.encrypted = desc.sec_state.encrypted;
-    bk_receive(&session, data, len, now_ms(), enqueue);
+    bk_receive(&session, data, len, enqueue);
     schedule();
     return 0;
 }
@@ -178,13 +168,7 @@ static void advertise(void)
     };
     ESP_ERROR_CHECK(ble_gap_adv_set_fields(&fields));
     ESP_ERROR_CHECK(ble_gap_adv_start(address_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL));
-#ifdef BK_SERVO_DEMO
-    ESP_LOGI(TAG, "Advertising " NAME " (SG90 bench)");
-#elif defined(BK_PHYSICAL_DEMO)
-    ESP_LOGI(TAG, "Advertising " NAME " (N20 bench)");
-#else
-    ESP_LOGI(TAG, "Advertising " NAME " (%s)", bk_development_mode() ? "DEV" : "OWNER");
-#endif
+    ESP_LOGI(TAG, "Advertising " NAME);
 }
 
 static void on_sync(void)
