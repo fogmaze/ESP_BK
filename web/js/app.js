@@ -1,5 +1,6 @@
 import {BluetoothLink} from './ble.js';
 import {Client} from './protocol.js?v=lock-diagnostics1';
+import {fetchLogWindow} from './log_reader.js';
 
 const el = id => document.getElementById(id);
 const show = (id, value) => { el(id).textContent = value ?? '—'; };
@@ -7,7 +8,8 @@ const configurations = [
     ['touch', 'touchEnabled', 'drop', 'seconds'],
     ['latch', 'latchEnabled', 'engage', 'release']
 ];
-let client, state, pending, pollTimer, tested;
+const LOG_DEFAULT_PAGE_SIZE = 30;
+let client, state, pending, pollTimer, tested, logOffset = 0, logSnapshot;
 const faultLabels = {both_limits:'兩端同時觸發', unexpected_limit:'端點異常', session_expired:'心跳逾時'};
 
 function mechanismStatus(s) {
@@ -29,7 +31,10 @@ function display(next) {
     state = next;
     show('travel', next && ({unknown:'鎖芯位置未知',closed:'已到閉鎖端，卡榫未確認',unlocked:'已開鎖',idle:mechanismStatus(next),closing:'鎖芯閉合中',check_closed:'複查閉鎖端',engage:'卡榫卡入中',locked:'上鎖流程完成',release:'卡榫退出中',release_to_close:'關鎖前退出卡榫',opening:'鎖芯開啟中',check_open:'複查開鎖端'}[next.phase]));
     show('batteryReading', next && `ADC ${next.adc ?? '—'} ／ ${next.mv || '—'} mV ／ ${next.pct >= 0 ? next.pct + '%' : '待校準'} ／ ${next.eco ? '省電' : '一般'}取樣`);
+    if (next?.battery_threshold !== previous?.battery_threshold)
+        el('batteryThreshold').value = next?.battery_threshold ?? '';
     if (next?.volume !== previous?.volume) el('volume').value = next?.volume ?? '';
+    if (next?.tilt_volume !== previous?.tilt_volume) el('tiltVolume').value = next?.tilt_volume ?? '';
     show('mechanism', mechanismStatus(next));
     for (const [key, toggle, a, b] of configurations) {
         const values = next?.[key + '_cfg'];
@@ -43,6 +48,8 @@ function display(next) {
     show('baseline', next?.baseline || null);
     show('active', next && (!next.touch_cfg[0] ? '已停用' : !next.touch_raw ? '無讀值' : next.touch_active ? '觸碰中' : '已放開'));
     show('light', next && (next.warning_led ? '亮' : '滅'));
+    show('tilt', !next ? '等待裝置回報' :
+        typeof next.tilt === 'boolean' ? (next.tilt ? '傾倒' : '未傾倒') : '韌體未回報');
     show('angle', next?.angle ? next.angle + '°' : null);
     show('pwm', next && (next.pwm ? '保持中' : '停止'));
     show('openLimit', next && (next.limit_open ? '觸發' : '放開'));
@@ -54,12 +61,19 @@ function display(next) {
 function controls() {
     const busy = !state || !!pending;
     for (const [key] of configurations) el(key + 'Form').elements[0].disabled = busy || state.pwm;
-    for (const id of ['arm','unlock','upload','gain','calibrate','economy']) el(id).disabled = busy || state.pwm;
+    for (const id of ['arm','unlock','upload','refreshFiles','saveHorn','saveTilt','testHorn','testTilt',
+        'hornFile','tiltFile','gain','saveTiltVolume','calibrate','saveBatteryThreshold','economy',
+        'logEnabled','logPageSize','saveLogSetting','refreshLogs','clearLogs','newerLogs','olderLogs'])
+        el(id).disabled = busy || state.pwm;
+    el('newerLogs').disabled = busy || state.pwm || logOffset === 0;
+    el('olderLogs').disabled = busy || state.pwm ||
+        !logSnapshot || logOffset + logSnapshot.entries.length >= logSnapshot.count;
     el('arm').disabled = el('unlock').disabled = busy;
     const supportsClose = client?.info?.close_enabled;
     show('closeSupport', !state ? '等待裝置連線' : supportsClose === false ? '此韌體支援開鎖與停止，關鎖未啟用。' :
         supportsClose === true ? '此韌體支援開鎖、關鎖與停止。' : '此韌體未回報關鎖能力，操作結果以裝置回覆為準。');
     el('halt').disabled = !state;
+    el('restart').disabled = busy || !!state?.pwm;
     for (const button of document.querySelectorAll('[data-page]')) {
         const inTravel = state && !['idle','unknown','closed','locked','unlocked'].includes(state.phase);
         button.disabled = !!pending || (inTravel && button.dataset.page !== 'core') ||
@@ -77,11 +91,20 @@ function controls() {
 function reset(reason) {
     clearTimeout(pollTimer);
     client = pending = tested = null;
+    el('audioFiles').replaceChildren();
+    el('hornFile').replaceChildren();
+    el('tiltFile').replaceChildren();
+    el('eventLogs').replaceChildren();
+    el('logEnabled').checked = false;
+    logOffset = 0;
+    logSnapshot = null;
+    show('logSummary', '尚未讀取紀錄');
     el('target').value = 90;
     el('isolated').checked = false;
     show('connection', '未連線');
     show('connect', '連接裝置');
     el('connect').disabled = false;
+    el('restart').disabled = true;
     for (const key of ['name','version','security']) show(key, null);
     show('message', reason);
     display(null);
@@ -159,6 +182,8 @@ for (const button of document.querySelectorAll('[data-page]')) {
             else option.removeAttribute('aria-current');
         }
         show('message', '');
+        if (button.dataset.page === 'speaker' && client) refreshAudioFiles();
+        if (button.dataset.page === 'logs' && client) refreshLogs();
     };
 }
 el('useIn').onclick = () => { el('target').value = state.latch_cfg[1]; };
@@ -185,26 +210,255 @@ reset('');
 el('arm').onclick = () => action('bench_close', undefined, '已請求關鎖');
 el('unlock').onclick = () => action('bench_unlock', undefined, '已請求開鎖');
 el('halt').onclick = () => action('demo_stop', undefined, '已停止鎖芯動作');
+el('restart').onclick = () => action('restart', undefined, '裝置已接收重新啟動指令');
 el('gain').onclick = () => el('volume').reportValidity() && action('set_volume', el('volume').value, '已儲存音量');
+el('saveTiltVolume').onclick = () => el('tiltVolume').reportValidity() &&
+    action('set_tilt_volume', el('tiltVolume').value, '已儲存傾倒警報音量');
 el('calibrate').onclick = () => action('set_battery', ['reference','empty','full'].map(id => el(id).value).join('_'), '已儲存校準');
+el('saveBatteryThreshold').onclick = () => el('batteryThreshold').reportValidity() &&
+    action('set_battery_threshold', el('batteryThreshold').value, '已儲存低電門檻');
 el('economy').onclick = () => action('set_economy', state.eco ? '0' : '1', '已更新取樣模式');
-el('upload').onclick = async () => {
-    const link = client, file = el('clip').files[0], slot = el('slot').value;
-    if (!file || file.size > 2000000) return show('message','請選取兩秒以內、低於 2 MB 的音檔');
+
+function renderAudioFiles(catalog) {
+    if (!Array.isArray(catalog.files) || typeof catalog.speaker !== 'string' || typeof catalog.tilt !== 'string')
+        throw Error('裝置回傳的 LittleFS 音檔清單格式錯誤');
+    const files = [...catalog.files].sort();
+    for (const [id, selected] of [['hornFile', catalog.speaker], ['tiltFile', catalog.tilt]]) {
+        const select = el(id);
+        select.replaceChildren();
+        for (const name of files) {
+            const option = document.createElement('option');
+            option.value = name;
+            option.textContent = name + '.pcm';
+            select.append(option);
+        }
+        select.value = selected;
+    }
+    const list = el('audioFiles');
+    list.replaceChildren();
+    for (const name of files) {
+        const item = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = name + '.pcm';
+        const remove = document.createElement('button');
+        remove.textContent = '刪除';
+        remove.disabled = name === 'ding' || name === catalog.speaker || name === catalog.tilt;
+        remove.onclick = () => {
+            if (confirm(`刪除 LittleFS 音檔 ${name}.pcm？`))
+                requestAudioCommand('audio_delete', name, '音檔已刪除');
+        };
+        item.append(label, remove);
+        list.append(item);
+    }
+}
+
+async function refreshAudioFiles() {
+    const link = client;
+    if (!link || !state || pending) return;
     const job = {};
     pending = job;
     controls();
     try {
-        const context = new OfflineAudioContext(1, 16000, 8000);
-        const buffer = await context.decodeAudioData(await file.arrayBuffer());
-        if (!buffer.length || buffer.length > 16000) throw Error('音檔長度須在兩秒內');
+        const reply = await link.request({cmd:'audio_list'});
+        if (client === link && pending === job) renderAudioFiles(reply.data);
+    } catch (error) {
+        if (client === link && pending === job) show('message', error.message);
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+}
+
+async function requestAudioCommand(cmd, topic, feedback) {
+    const link = client;
+    if (!link || !state || pending) return;
+    const job = {};
+    pending = job;
+    controls();
+    show('message', '');
+    try {
+        const reply = await link.request({cmd, topic});
+        if (client !== link || pending !== job) return;
+        renderAudioFiles(reply.data);
+        show('message', feedback);
+    } catch (error) {
+        if (client === link && pending === job) show('message', error.message);
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+}
+
+const logEventLabels = {
+    1:'韌體啟動', 2:'BLE 已連線', 3:'BLE 已中斷', 4:'鎖具請求', 5:'鎖芯流程狀態',
+    6:'N20 馬達輸出', 7:'SG90 伺服輸出', 8:'D4 按鈕手勢', 9:'D27 觸控狀態',
+    10:'D33 傾倒狀態', 11:'D13 警示燈輸出', 12:'音訊播放', 13:'低電狀態',
+    14:'操作錯誤', 15:'D16 馬達總電源', 16:'D32／D23 端點'
+};
+const lockPhases = ['待命','閉鎖行程','複查閉鎖端','卡榫卡入','已上鎖','卡榫退出',
+    '開鎖行程','複查開鎖端','關鎖前退出卡榫','開機退出卡榫'];
+function logValue(record) {
+    const value = record.value;
+    switch (record.event) {
+    case 3: return `斷線原因 ${value}`;
+    case 4: return ({
+        1:'網頁請求關鎖', 2:'D4 雙擊請求關鎖', 3:'網頁請求開鎖',
+        4:'D4 雙擊請求開鎖', 5:'低電保護請求開鎖', 6:'開機尋位開鎖', 7:'停止機構'
+    })[value] || `代碼 ${value}`;
+    case 5: return lockPhases[value] || `狀態代碼 ${value}`;
+    case 6: return value < 0 ? '往開鎖端' : value > 0 ? '往閉鎖端' : '停止';
+    case 7: return value ? `角度 ${value}°` : '停止 PWM';
+    case 8: return ({1:'單擊短鳴',2:'長按鳴笛',3:'靜音雙擊關鎖',4:'靜音雙擊開鎖'})[value] || `代碼 ${value}`;
+    case 9: case 10: case 11: case 13: return value ? '啟用／觸發' : '解除／恢復';
+    case 12: return ({0:'停止播放',1:'喇叭循環',2:'傾倒警報',3:'喇叭試播',4:'警報試播'})[value] || `代碼 ${value}`;
+    case 14: return ({
+        1:'其他指令錯誤',2:'機構忙碌',3:'互鎖或端點條件不符',
+        4:'低電保護拒絕',5:'機構故障',6:'儲存錯誤',7:'參數無效'
+    })[value] || `錯誤代碼 ${value}`;
+    case 15: return value ? '總電源開啟' : '總電源關閉';
+    case 16: return ({0:'兩端放開',1:'D32 開鎖端觸發',2:'D23 閉鎖端觸發',
+        3:'兩端同時觸發',4:'位置未知'})[value] || `狀態代碼 ${value}`;
+    default: return `代碼 ${value}`;
+    }
+}
+
+function renderLogs(snapshot) {
+    if (!snapshot || typeof snapshot.enabled !== 'boolean' || !Number.isInteger(snapshot.count) ||
+        !Number.isInteger(snapshot.dropped) || !Number.isInteger(snapshot.write_failed) ||
+        !Number.isInteger(snapshot.latest_seq) || !Array.isArray(snapshot.entries) ||
+        snapshot.entries.some(item => !Number.isInteger(item.seq) || !Number.isInteger(item.event) ||
+            !Number.isInteger(item.value) || !Number.isInteger(item.uptime_ms) ||
+            !Number.isInteger(item.mv)))
+        throw Error('裝置回傳的事件紀錄格式錯誤');
+    logSnapshot = snapshot;
+    el('logEnabled').checked = snapshot.enabled;
+    show('logSummary', `共 ${snapshot.count} 筆｜佇列滿載略過 ${snapshot.dropped}｜寫入失敗 ${snapshot.write_failed}｜顯示第 ${snapshot.count ? logOffset + 1 : 0}–${Math.min(logOffset + snapshot.entries.length, snapshot.count)} 筆`);
+    const list = el('eventLogs');
+    list.replaceChildren();
+    for (const item of snapshot.entries) {
+        const row = document.createElement('li');
+        const title = document.createElement('strong');
+        title.textContent = `${logEventLabels[item.event] || `事件 ${item.event}`}：${logValue(item)}`;
+        const time = document.createElement('small');
+        const seconds = Math.floor(item.uptime_ms / 1000);
+        const elapsed = `${String(Math.floor(seconds / 3600)).padStart(2,'0')}:` +
+            `${String(Math.floor(seconds / 60) % 60).padStart(2,'0')}:` +
+            `${String(seconds % 60).padStart(2,'0')}.${String(item.uptime_ms % 1000).padStart(3,'0')}`;
+        time.textContent = `#${item.seq} ／ 開機後 ${elapsed} ／ ${item.mv ? item.mv + ' mV' : '未校準'}`;
+        row.append(title, time);
+        list.append(row);
+    }
+    controls();
+}
+
+async function refreshLogs(offset = 0) {
+    const link = client;
+    if (!link || !state || pending) return;
+    const previousOffset = logOffset;
+    const previousSummary = el('logSummary').textContent;
+    logOffset = offset;
+    const job = {};
+    pending = job;
+    controls();
+    try {
+        const pageSize = Number(el('logPageSize').value) || LOG_DEFAULT_PAGE_SIZE;
+        const snapshot = await fetchLogWindow(command => link.request(command), offset, pageSize, null,
+            (received, total) => show('logSummary', `分段讀取事件紀錄：${received} / ${total} 筆`));
+        if (client === link && pending === job) {
+            logOffset = snapshot.page_offset;
+            renderLogs(snapshot);
+        }
+    } catch (error) {
+        if (client === link && pending === job) {
+            logOffset = previousOffset;
+            show('logSummary', previousSummary);
+            show('message', error.message);
+        }
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+}
+
+async function requestLogCommand(cmd, topic, feedback) {
+    const link = client;
+    if (!link || !state || pending) return;
+    const job = {};
+    pending = job;
+    controls();
+    show('message', '');
+    let applied = false;
+    let commandSnapshot;
+    try {
+        const reply = await link.request({cmd, topic});
+        if (client !== link || pending !== job) return;
+        applied = true;
+        commandSnapshot = reply.data;
+        el('logEnabled').checked = commandSnapshot.enabled;
+        if (cmd === 'log_clear') {
+            logOffset = 0;
+            renderLogs(commandSnapshot);
+        }
+        const pageSize = Number(el('logPageSize').value) || LOG_DEFAULT_PAGE_SIZE;
+        const snapshot = await fetchLogWindow(command => link.request(command), 0, pageSize, commandSnapshot,
+            (received, total) => show('logSummary', `分段讀取事件紀錄：${received} / ${total} 筆`));
+        if (client !== link || pending !== job) return;
+        logOffset = snapshot.page_offset;
+        renderLogs(snapshot);
+        show('message', feedback);
+    } catch (error) {
+        if (client === link && pending === job) {
+            if (!applied && cmd === 'log_enable' && logSnapshot)
+                el('logEnabled').checked = logSnapshot.enabled;
+            show('message', applied ? `${feedback}；讀取紀錄失敗：${error.message}` : error.message);
+        }
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+}
+
+el('saveLogSetting').onclick = () =>
+    requestLogCommand('log_enable', el('logEnabled').checked ? '1' : '0', '已更新紀錄設定');
+el('refreshLogs').onclick = () => refreshLogs(logOffset);
+el('logPageSize').onchange = () => refreshLogs(0);
+el('clearLogs').onclick = () => {
+    if (confirm('刪除 LittleFS 中全部事件紀錄？此操作無法復原。'))
+        requestLogCommand('log_clear', undefined, '事件紀錄已刪除');
+};
+el('newerLogs').onclick = () =>
+    refreshLogs(Math.max(0, logOffset - Number(el('logPageSize').value)));
+el('olderLogs').onclick = () =>
+    refreshLogs(logOffset + Number(el('logPageSize').value));
+
+el('refreshFiles').onclick = refreshAudioFiles;
+el('saveHorn').onclick = () => requestAudioCommand('audio_select', '1_' + el('hornFile').value, '已套用喇叭音檔');
+el('saveTilt').onclick = () => requestAudioCommand('audio_select', '2_' + el('tiltFile').value, '已套用傾倒警報音檔');
+el('testHorn').onclick = () => action('audio_preview', 'speaker_' + el('hornFile').value, '已送出喇叭單次試播');
+el('testTilt').onclick = () => action('audio_preview', 'tilt_' + el('tiltFile').value, '已送出傾倒警報單次試播');
+el('upload').onclick = async () => {
+    const link = client, file = el('clip').files[0];
+    if (!file || file.size > 2000000) return show('message','請選取不超過 2 MB 的音訊來源檔案');
+    const name = file.name.replace(/\.[^.]+$/, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20);
+    if (!name || name === 'ding') return show('message','請使用非空檔名，且不可使用內建名稱 ding');
+    const job = {};
+    pending = job;
+    controls();
+    try {
+        const context = new AudioContext({sampleRate:8000});
+        let buffer;
+        try { buffer = await context.decodeAudioData(await file.arrayBuffer()); }
+        finally { await context.close(); }
+        if (!buffer.length) throw Error('音檔沒有可用的音訊資料');
         const pcm = buffer.getChannelData(0);
-        await link.request({cmd:'audio_begin',topic:slot + '_' + pcm.length});
+        await link.request({cmd:'audio_begin',topic:name + '_' + pcm.length});
         for (let i=0; i<pcm.length; i+=192) {
             if (pending !== job) throw Error('上傳已中止');
             const topic = Array.from(pcm.subarray(i,i+192), v => (Math.round(Math.max(-1,Math.min(1,v))*127)&255).toString(16).padStart(2,'0')).join('');
             await link.request({cmd:'audio_chunk',topic});
             show('message', '上傳 ' + Math.min(100, Math.round((i+192)*100/pcm.length)) + '%');
+        }
+        const reply = await link.request({cmd:'audio_list'});
+        if (client === link && pending === job) {
+            renderAudioFiles(reply.data);
+            show('message', '音檔已保存至 LittleFS：' + name + '.pcm');
         }
     } catch (error) { if (client===link) show('message', error.message); }
     finally { if (pending===job) { pending=null; controls(); } }

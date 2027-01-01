@@ -1,4 +1,5 @@
 #include "lock_control.h"
+#include "event_log.h"
 #include "motor_power.h"
 #include "board_pins.h"
 #include "driver/gpio.h"
@@ -11,6 +12,9 @@
 static void power_level(bool level)
 {
     ESP_ERROR_CHECK(gpio_set_level(BK_MOTOR_POWER, level));
+#ifdef BK_MOTOR_POWER_ACTIVE_LEVEL
+    accessories_log_event(BK_LOG_MOTOR_POWER, level == BK_MOTOR_POWER_ACTIVE_LEVEL ? 1 : 0);
+#endif
 }
 
 static void init_pins(void)
@@ -78,12 +82,16 @@ static void servo_angle(int angle)
 void drive_servo(int angle)
 {
     static int previous;
+    int before = previous;
+    if (angle) accessories_set_log_write_safe(false);
     apply_servo_output(&previous, angle, power_level, servo_angle);
+    if (previous != before) accessories_log_event(BK_LOG_SERVO, angle);
 }
 void drive_core(int direction)
 {
     static int previous;
     if (direction == previous) return;
+    if (direction) accessories_set_log_write_safe(false);
     ESP_ERROR_CHECK(gpio_set_level(BK_IN3, 0));
     ESP_ERROR_CHECK(gpio_set_level(BK_IN4, 0));
 #ifdef BK_MOTOR_POWER_ACTIVE_LEVEL
@@ -91,4 +99,5 @@ void drive_core(int direction)
 #endif
     if (direction) ESP_ERROR_CHECK(gpio_set_level(direction > 0 ? BK_IN4 : BK_IN3, 1));
     previous = direction;
+    accessories_log_event(BK_LOG_MOTOR, direction);
 }

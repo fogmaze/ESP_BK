@@ -1,6 +1,7 @@
 #include "bk_ble.h"
 #include "bk_protocol.h"
 #include "demo.h"
+#include "event_log.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nimble/nimble_port.h"
@@ -134,6 +135,7 @@ static int gap_event(struct ble_gap_event *e, void *arg)
         }
         reset_stream(false);
         connection = e->connect.conn_handle;
+        accessories_log_event(BK_LOG_BLE_CONNECTED, 0);
         ESP_LOGI(TAG, "Connected: %u", connection);
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
@@ -145,6 +147,7 @@ static int gap_event(struct ble_gap_event *e, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         reset_stream(true);
         connection = BLE_HS_CONN_HANDLE_NONE;
+        accessories_log_event(BK_LOG_BLE_DISCONNECTED, e->disconnect.reason);
         ESP_LOGI(TAG, "Disconnected (%d)", e->disconnect.reason);
         advertise();
         break;

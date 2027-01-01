@@ -42,11 +42,13 @@ test('byte-wise UTF-8', () => {
 
 test('settings reach the handler and a repeated stop remains available', () => {
     const result = run(bin, cmd(1,'set_touch',{topic:'1_20_10'}),
-        cmd(2,'set_latch',{topic:'1_88_103'}), cmd(2,'demo_stop'), cmd(1,'demo_state'));
+        cmd(2,'set_latch',{topic:'1_88_103'}), cmd(3,'set_battery_threshold',{topic:'15'}),
+        cmd(4,'demo_stop'), cmd(3,'demo_state'));
     assert.deepEqual(result[0].data,{cmd:'set_touch',topic:'1_20_10'});
     assert.deepEqual(result[1].data,{cmd:'set_latch',topic:'1_88_103'});
-    assert.equal(result[2].ok,true);
-    assert.equal(result[3].error,'duplicate_id');
+    assert.deepEqual(result[2].data,{cmd:'set_battery_threshold',topic:'15'});
+    assert.equal(result[3].ok,true);
+    assert.equal(result[4].error,'duplicate_id');
 });
 
 test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT link', async t => {
@@ -106,4 +108,21 @@ test('bench and audio commands respect the line boundary and direct lock is reje
         cmd(3,'audio_chunk',{topic:chunk+'00'}),cmd(4,'bench_close'),cmd(5,'bench_unlock'),cmd(6,'lock'));
     assert.equal(replies[1].data.topic,chunk);
     assert.deepEqual(replies.map(r=>r.error ?? r.id),[1,2,'invalid_request',4,5,'unknown_command']);
+});
+
+test('LittleFS audio management commands accept file topics and a topic-free listing', () => {
+    const replies = run(bin,cmd(1,'audio_list'),cmd(2,'audio_delete',{topic:'bell'}),
+        cmd(3,'audio_select',{topic:'2_bell'}),cmd(4,'audio_begin',{topic:'bell_16001'}),
+        cmd(5,'audio_preview',{topic:'tilt_bell'}),cmd(6,'set_tilt_volume',{topic:'42'}));
+    assert.deepEqual(replies.map(reply=>reply.data?.cmd),[
+        'audio_list','audio_delete','audio_select','audio_begin','audio_preview','set_tilt_volume'
+    ]);
+});
+
+test('event log commands route paged reads, settings and clearing', () => {
+    const replies = run(bin, cmd(1,'log_list',{topic:'0'}), cmd(2,'log_enable',{topic:'1'}),
+        cmd(3,'log_clear'), cmd(4,'log_clear',{topic:'0'}));
+    assert.deepEqual(replies.slice(0,3).map(reply=>reply.data?.cmd),
+        ['log_list','log_enable','log_clear']);
+    assert.equal(replies[3].error,'invalid_topic');
 });

@@ -28,8 +28,15 @@ article + article {margin-top:14px}
 .metrics {margin:14px 0 0}.metrics div {border-left:3px solid #c5d9cc;padding-left:12px}.metrics dd {font-size:1.2rem}
 fieldset {border:0;margin:0;padding:0;min-width:0}
 label {display:block;font-weight:600;margin-top:14px}
-input[type=number] {display:block;width:100%;max-width:20rem;border:1px solid #a4b6ac;border-radius:6px;padding:8px 10px;margin-top:5px}
+input[type=number],select {display:block;width:100%;max-width:20rem;border:1px solid #a4b6ac;border-radius:6px;padding:8px 10px;margin-top:5px;background:white;color:inherit}
 input[type=checkbox] {width:18px;height:18px;flex:none;accent-color:#245642}
+.file-list {list-style:none;padding:0;margin:14px 0 0}
+.file-list li {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #dce3dc}
+.file-list li span {overflow-wrap:anywhere}
+.file-list button {min-height:36px;padding:4px 12px}
+.event-list {list-style:none;padding:0;margin:12px 0}
+.event-list li {border-top:1px solid #dce3dc;padding:10px 0}
+.event-list small {display:block}
 .check {display:flex;align-items:center;gap:8px}.caution {background:#faf1dc;padding:10px;border-radius:6px}
 p {margin:12px 0;font-size:.92rem}
 article .actions {margin-top:12px}#message:not(:empty),#fault:not(:empty) {padding:10px 14px;background:#fff4d9;border-radius:7px}

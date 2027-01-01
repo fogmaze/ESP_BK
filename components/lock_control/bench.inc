@@ -1,11 +1,24 @@
 #include "accessories.h"
-enum phase { IDLE, CLOSING, CHECK_CLOSED, ENGAGE, LOCKED, RELEASE, OPENING, CHECK_OPEN, RELEASE_TO_CLOSE };
+#ifdef ESP_PLATFORM
+#include "event_log.h"
+#define BK_LOG_RECORD(...) accessories_log_event(__VA_ARGS__)
+#else
+#define BK_LOG_RECORD(...) ((void)0)
+#endif
+enum phase { IDLE, CLOSING, CHECK_CLOSED, ENGAGE, LOCKED, RELEASE, OPENING, CHECK_OPEN, RELEASE_TO_CLOSE, STARTUP_RELEASE };
 static enum phase phase;
 static int64_t deadline;
 static bool left_origin, reached_open;
 static bool boot_pending=true, local_motion;
+static bool startup_release_pending;
 static int64_t ignored_contact=-1;
 static enum position release_origin=CLOSED;
+
+static void set_servo_angle(int angle)
+{
+    if (angle) demo.angle=angle;
+    drive_servo(angle);
+}
 
 static void begin_unlock(enum position origin)
 {
@@ -14,12 +27,13 @@ static void begin_unlock(enum position origin)
     phase=RELEASE;
     deadline=0;
 }
-static const char *phase_names[]={"idle","closing","check_closed","engage","locked","release","opening","check_open","release_to_close"};
+static const char *phase_names[]={"idle","closing","check_closed","engage","locked","release","opening","check_open","release_to_close","startup_release"};
 static void halt_core(const char *reason)
 {
     drive_core(0);
-    drive_servo(0);
+    set_servo_angle(0);
     disable(&demo,reason);
+    startup_release_pending=false;
     phase=IDLE;
     reached_open=false;
     local_motion=false;
@@ -31,7 +45,7 @@ static void start_travel(enum phase next, int64_t now)
     left_origin=false;
     deadline=now+2000;
 }
-static bool moving(void) { return phase!=IDLE && phase!=LOCKED; }
+static bool moving(void) { return startup_release_pending || (phase!=IDLE && phase!=LOCKED); }
 
 static bool battery_reserve_low(void)
 {
@@ -41,21 +55,47 @@ static bool battery_reserve_low(void)
 #ifdef BK_UNLOCK_RESERVE_MV
     if (mv<=BK_UNLOCK_RESERVE_MV) return true;
 #endif
-    return level<=20;
+    return level<=battery_threshold_percent();
+}
+
+#ifdef ESP_PLATFORM
+static int log_error_code(const char *reason)
+{
+    if (!strcmp(reason, "mechanism_busy")) return 2;
+    if (!strcmp(reason, "check_interlocks") || !strcmp(reason, "check_limits") ||
+        !strcmp(reason, "both_limits") || !strcmp(reason, "unexpected_limit") ||
+        !strcmp(reason, "limit_unstable") || !strcmp(reason, "stale_limit") ||
+        !strcmp(reason, "at_closed_limit")) return 3;
+    if (!strcmp(reason, "reserve_required") || !strcmp(reason, "low_battery")) return 4;
+    if (!strcmp(reason, "mechanism_fault")) return 5;
+    if (!strcmp(reason, "session_expired")) return 2;
+    if (!strcmp(reason, "storage_error") || !strcmp(reason, "filesystem_error")) return 6;
+    if (!strcmp(reason, "invalid_config") || !strcmp(reason, "invalid_topic") ||
+        !strcmp(reason, "invalid_angle")) return 7;
+    return 1;
+}
+#endif
+
+static const char *reject_close(const char *reason)
+{
+    BK_LOG_RECORD(BK_LOG_ERROR, log_error_code(reason));
+    return reason;
 }
 
 static const char *request_close(int64_t now, bool local)
 {
-    if (demo.fault) return "mechanism_fault";
-    if (demo.pwm) return "stop_pwm_first";
-    if (phase==LOCKED) return "already_locked";
-    if (phase!=IDLE) return "mechanism_busy";
-    if (now-demo.changed<DEBOUNCE_MS) return "limit_unstable";
-    if (demo.raw!=CLEAR && ignored_contact==demo.changed) return "stale_limit";
-    if (demo.raw==CLOSED) return "at_closed_limit";
-    if (demo.raw!=OPEN && demo.raw!=CLEAR) return "check_limits";
-    if (!latch_config.enabled) return "latch_disabled";
-    if (battery_reserve_low()) return "reserve_required";
+    BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, local ? 2 : 1);
+    if (demo.fault) return reject_close("mechanism_fault");
+    if (demo.pwm) return reject_close("stop_pwm_first");
+    if (startup_release_pending) return reject_close("mechanism_busy");
+    if (phase==LOCKED) return reject_close("already_locked");
+    if (phase!=IDLE) return reject_close("mechanism_busy");
+    if (now-demo.changed<DEBOUNCE_MS) return reject_close("limit_unstable");
+    if (demo.raw!=CLEAR && ignored_contact==demo.changed) return reject_close("stale_limit");
+    if (demo.raw==CLOSED) return reject_close("at_closed_limit");
+    if (demo.raw!=OPEN && demo.raw!=CLEAR) return reject_close("check_limits");
+    if (!latch_config.enabled) return reject_close("latch_disabled");
+    if (battery_reserve_low()) return reject_close("reserve_required");
     local_motion=local;
     if (!local) demo.heartbeat=now+LINK_MS;
     if (demo.raw==CLEAR) {
@@ -68,11 +108,33 @@ static const char *request_close(int64_t now, bool local)
 static void tick_core(int64_t now)
 {
     static int64_t reserve_since;
+    if (startup_release_pending) {
+        startup_release_pending=false;
+        if (!demo.fault && demo.raw!=INVALID) {
+            local_motion=true;
+            phase=STARTUP_RELEASE;
+            set_servo_angle(latch_config.second);
+            deadline=now+400;
+            return;
+        }
+        local_motion=false;
+    }
+    if (phase==STARTUP_RELEASE) {
+        if (demo.fault) { halt_core(NULL); return; }
+        if (now>=deadline) {
+            set_servo_angle(0);
+            phase=IDLE;
+            deadline=0;
+            local_motion=false;
+        }
+        return;
+    }
     if (boot_pending && now-demo.changed>=DEBOUNCE_MS) {
         boot_pending=false;
         if (!demo.fault && !demo.pwm && phase==IDLE && latch_config.enabled &&
             (demo.raw==CLEAR || demo.raw==CLOSED)) {
             local_motion=true;
+            BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 6);
             begin_unlock(demo.raw);
         }
     }
@@ -81,6 +143,7 @@ static void tick_core(int64_t now)
         if (now-reserve_since>=10000) {
             puts("bench low battery unlock");
             local_motion=true;
+            BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 5);
             begin_unlock(demo.raw);
             reserve_since=0;
         }
@@ -90,6 +153,15 @@ static void tick_core(int64_t now)
         halt_core("session_expired");
         return;
     }
+    if (phase==IDLE && latch_config.enabled && !demo.fault && !demo.pwm &&
+        demo.position==CLOSED && (demo.raw==CLOSED || demo.raw==CLEAR) &&
+        now-demo.changed>=DEBOUNCE_MS) {
+        set_servo_angle(latch_config.first);
+        phase=ENGAGE;
+        deadline=now+400;
+        local_motion=true;
+        return;
+    }
     if (phase==LOCKED && demo.raw!=CLOSED && demo.raw!=CLEAR) { halt_core("unexpected_limit"); return; }
     if (!moving()) return;
     bool closing=phase==CLOSING;
@@ -97,6 +169,7 @@ static void tick_core(int64_t now)
         enum position target=closing?CLOSED:OPEN;
         if (now>=deadline && demo.raw!=target) {
             ignored_contact=demo.changed;
+            demo.position=UNKNOWN;
             halt_core(NULL);
             return;
         }
@@ -114,15 +187,15 @@ static void tick_core(int64_t now)
     if (demo.raw!=required && demo.raw!=CLEAR) { halt_core("unexpected_limit"); return; }
     if (now<deadline) return;
     switch (phase) {
-    case CHECK_CLOSED: drive_servo(latch_config.first); phase=ENGAGE; deadline=now+400; break;
-    case ENGAGE: drive_servo(0); phase=LOCKED; local_motion=false; break;
+    case CHECK_CLOSED: set_servo_angle(latch_config.first); phase=ENGAGE; deadline=now+400; break;
+    case ENGAGE: set_servo_angle(0); phase=LOCKED; local_motion=false; break;
     case RELEASE_TO_CLOSE:
     case RELEASE:
         if (deadline==0) {
-            drive_servo(latch_config.second);
+            set_servo_angle(latch_config.second);
             deadline=now+400;
         } else {
-            drive_servo(0);
+            set_servo_angle(0);
             bool to_close=phase==RELEASE_TO_CLOSE;
             start_travel(to_close ? CLOSING : OPENING,now);
             left_origin=to_close || release_origin==CLEAR;
@@ -135,16 +208,19 @@ static void tick_core(int64_t now)
 
 static const char *reported_phase(int64_t now)
 {
+    if (startup_release_pending) return phase_names[STARTUP_RELEASE];
     if (phase!=IDLE || demo.fault) return phase_names[phase];
     if (ignored_contact==demo.changed || now-demo.changed<DEBOUNCE_MS) return "unknown";
-    if (demo.raw==OPEN) return "unlocked";
-    if (demo.raw==CLOSED) return "closed";
+    enum position position=demo.position;
+    if (position==UNKNOWN) position=demo.raw;
+    if (position==OPEN) return "unlocked";
+    if (position==CLOSED) return "closed";
     return reached_open ? "unlocked" : "unknown";
 }
 
 static void operator_inputs(int64_t now)
 {
-    static bool raw, pressed, held, waiting, ready;
+    static bool raw, pressed, held, waiting, ready, previous_tilt;
     static int64_t changed, down, window, horn_until, tilt_since;
     bool button=!gpio_get_level(4);
     if (button!=raw) { raw=button; changed=now; }
@@ -161,7 +237,11 @@ static void operator_inputs(int64_t now)
     } else {
         if (!raw && now-changed>=25) ready=true;
         if (waiting && !pressed && now>window && !(raw && changed<=window)) {
-            waiting=false; if (!opening_input) horn_until=now+150;
+            waiting=false;
+            if (!opening_input) {
+                horn_until=now+150;
+                BK_LOG_RECORD(BK_LOG_BUTTON, 1);
+            }
         }
         if (ready && now-changed>=25 && pressed!=raw) {
             pressed=raw;
@@ -169,18 +249,34 @@ static void operator_inputs(int64_t now)
             else if (held) held=waiting=false;
             else if (waiting) {
                 waiting=false;
+                BK_LOG_RECORD(BK_LOG_BUTTON, opening_input ? 4 : 3);
                 if (opening_input && latch_config.enabled && now-demo.changed>=DEBOUNCE_MS) {
                     local_motion=true;
+                    BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 4);
                     begin_unlock(demo.raw);
                 } else if (!opening_input) request_close(now,true);
             } else { waiting=true; window=now+250; }
         }
-        if (pressed && ready && raw && now-down>=150) { held=true; waiting=false; }
+        if (!held && pressed && ready && raw && now-down>=150) {
+            held=true;
+            waiting=false;
+            BK_LOG_RECORD(BK_LOG_BUTTON, 2);
+        }
     }
-    bool tilt=phase==LOCKED && !gpio_get_level(33);
+    #ifdef BK_TILT
+    bool tilt_detected=!gpio_get_level(BK_TILT);
+    #else
+    bool tilt_detected=!gpio_get_level(33);
+    #endif
+    demo.tilt_detected=tilt_detected;
+    if (tilt_detected != previous_tilt) {
+        previous_tilt = tilt_detected;
+        BK_LOG_RECORD(BK_LOG_TILT, tilt_detected ? 1 : 0);
+    }
+    bool tilt=phase==LOCKED && tilt_detected;
     if (!tilt) tilt_since=0;
     else if (!tilt_since) { tilt_since=now; puts("locked tilt"); }
     int level=battery_percent();
-    sound_select(level>=0 && level<=20 ? 0 : !opening_input && (held || now<horn_until) ? 1 :
+    sound_select(level>=0 && level<=battery_threshold_percent() ? 0 : !opening_input && (held || now<horn_until) ? 1 :
                  tilt && now-tilt_since>=50 && now-tilt_since<10000 ? 2 : 0);
 }

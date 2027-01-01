@@ -94,7 +94,15 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         return;
     }
     if (r.id > s->demo_last_id) s->demo_last_id = r.id;
-    bool parameter = !strcmp(r.cmd,"audio_begin") || !strcmp(r.cmd,"audio_chunk") || !strcmp(r.cmd,"set_volume") || !strcmp(r.cmd,"set_economy") || !strcmp(r.cmd,"set_battery") || !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") || !strcmp(r.cmd,"demo_servo");
+    bool parameter = !strcmp(r.cmd,"audio_begin") || !strcmp(r.cmd,"audio_chunk") ||
+        !strcmp(r.cmd,"audio_list") || !strcmp(r.cmd,"audio_delete") ||
+        !strcmp(r.cmd,"audio_select") || !strcmp(r.cmd,"audio_preview") ||
+        !strcmp(r.cmd,"log_list") || !strcmp(r.cmd,"log_enable") ||
+        !strcmp(r.cmd,"set_volume") || !strcmp(r.cmd,"set_tilt_volume") ||
+        !strcmp(r.cmd,"set_economy") || !strcmp(r.cmd,"set_battery") ||
+        !strcmp(r.cmd,"set_battery_threshold") ||
+        !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") ||
+        !strcmp(r.cmd,"demo_servo");
     if (*r.topic && !parameter) {
         bk_error(emit, r.id, "invalid_topic");
     } else if (!strcmp(r.cmd,"ping")) {
@@ -103,7 +111,9 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"feature-debug-1\","
                 "\"close_enabled\":true,\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
                 "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
-    } else if (parameter || !strcmp(r.cmd,"bench_close") || !strcmp(r.cmd,"bench_unlock") || !strcmp(r.cmd,"demo_state") || !strcmp(r.cmd,"demo_stop")) {
+    } else if (parameter || !strcmp(r.cmd,"log_clear") || !strcmp(r.cmd,"bench_close") ||
+               !strcmp(r.cmd,"bench_unlock") || !strcmp(r.cmd,"demo_state") ||
+               !strcmp(r.cmd,"demo_stop") || !strcmp(r.cmd,"restart")) {
         char data[512];
         const char *err = s->demo(r.cmd, r.topic, data, sizeof(data));
         if (err) bk_error(emit, r.id, err);

@@ -63,4 +63,5 @@ int main(void)
     assert(!d.pwm && d.fault);
     sample(&d, CLEAR, 631);
     assert(remote(&d, "demo_servo", "90", 660));
+    send(&s, "{\"cmd\":\"restart\",\"id\":630}\n", "\"ok\":true");
 }

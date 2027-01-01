@@ -4,13 +4,13 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>BK_ESP 車鎖管理</title>
   <link rel="stylesheet" href="css/style.css?v=console2">
-  <script type="module" src="js/app.js?v=bidirectional1"></script>
+  <script type="module" src="js/app.js?v=tilt-detection1"></script>
 </head>
 <body>
 <header><div class="frame mast"><strong>BK_ESP</strong><span>車鎖管理</span></div></header>
 <main class="frame">
   <section class="hardware">
-    <div class="heading"><h1>硬體資訊</h1><div class="actions"><span id="connection">未連線</span><button id="connect">連接裝置</button></div></div>
+    <div class="heading"><h1>硬體資訊</h1><div class="actions"><span id="connection">未連線</span><button id="connect">連接裝置</button><button id="restart">重新啟動</button></div></div>
     <p>機構狀態　<strong id="mechanism">等待裝置回報</strong></p>
     <dl class="metrics">
       <div><dt>開鎖端 D32</dt><dd id="openLimit">—</dd></div>
@@ -19,13 +19,14 @@
       <div><dt>PWM 輸出</dt><dd id="pwm">—</dd></div>
       <div><dt>感應片 D27</dt><dd id="active">—</dd></div>
       <div><dt>警示燈 D13</dt><dd id="light">—</dd></div>
+      <div><dt>傾倒偵測 D33</dt><dd id="tilt">等待裝置回報</dd></div>
     </dl>
     <p role="status" id="fault"></p>
     <dl class="facts"><div><dt>開發板配置</dt><dd>ESP32 DevKit V1</dd></div><div><dt>裝置名稱</dt><dd id="name">—</dd></div><div><dt>韌體版本</dt><dd id="version">—</dd></div><div><dt>BLE 連線</dt><dd id="security">—</dd></div></dl>
   </section>
   <p id="message" role="status"></p>
   <div class="workspace">
-    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button><button data-page="core">鎖芯控制</button><button data-page="speaker">喇叭控制</button><button data-page="battery">電池電量</button></nav>
+    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button><button data-page="core">鎖芯控制</button><button data-page="speaker">喇叭控制</button><button data-page="battery">電池電量</button><button data-page="logs">Log 系統</button></nav>
     <div class="content">
       <section id="touch">
         <div class="title"><small>D27 ／ D13</small><h2>電容感測與警示</h2></div>
@@ -42,14 +43,52 @@
         <p id="closeSupport"></p><p id="travel"></p><button id="unlock">開鎖</button> <button id="arm">關鎖</button> <button id="halt">停止</button></article>
       </section>
       <section id="speaker" hidden>
-        <article><h2>喇叭與傾倒警報</h2><label>用途<select id="slot"><option value="1">D4 喇叭</option><option value="2">上鎖傾倒警報</option></select></label>
-        <label>音檔（最多 2 秒，重新開機需再上傳）<input id="clip" type="file" accept="audio/*"></label><button id="upload">上傳音檔</button>
-        <label>音量（0–100%）<input id="volume" type="number" min="0" max="100" required></label><button id="gain">儲存音量</button></article>
+        <div class="title"><small>LittleFS ／ I²S</small><h2>喇叭控制</h2></div>
+        <article><h3>音檔檔案</h3><p>上傳的音檔會轉為 8 kHz 單聲道 PCM，依 LittleFS 可用空間保存；來源檔案不得超過 2 MB。檔名限英數字與底線。</p>
+          <label>選擇音檔<input id="clip" type="file" accept="audio/*"></label>
+          <div class="actions"><button id="upload">轉換並上傳</button><button id="refreshFiles">重新整理清單</button></div>
+          <ul id="audioFiles" class="file-list" aria-label="LittleFS 音檔清單"></ul>
+        </article>
+        <article><h3>喇叭</h3><p>D4 長按時重複播放所選音檔；短按播放短鳴，雙擊保持靜音。</p>
+          <label>重複播放音檔<select id="hornFile"></select></label>
+          <div class="actions"><button id="saveHorn">套用喇叭音檔</button><button id="testHorn">試播一次</button></div>
+          <label>喇叭音量（0–100%）<input id="volume" type="number" min="0" max="100" required></label><button id="gain">儲存喇叭音量</button>
+        </article>
+        <article><h3>傾倒警報</h3><p>完成上鎖後偵測到傾倒時，重複播放所選音檔；警報最長十秒。</p>
+          <label>警報音檔<select id="tiltFile"></select></label>
+          <div class="actions"><button id="saveTilt">套用警報音檔</button><button id="testTilt">試播一次</button></div>
+          <label>傾倒警報音量（0–100%）<input id="tiltVolume" type="number" min="0" max="100" required></label><button id="saveTiltVolume">儲存警報音量</button>
+        </article>
       </section>
       <section id="battery" hidden>
         <article><h2>D34 電池量測</h2><p id="batteryReading"></p>
         <label>目前電表讀值（mV）<input id="reference" type="number"></label><label>空電參考（mV）<input id="empty" type="number"></label><label>滿電參考（mV）<input id="full" type="number"></label>
-        <button id="calibrate">依目前讀值校準</button> <button id="economy">切換省電取樣</button></article>
+        <button id="calibrate">依目前讀值校準</button>
+        <label>低電門檻（0–100%）<input id="batteryThreshold" type="number" min="0" max="100" step="1" required></label>
+        <button id="saveBatteryThreshold">儲存低電門檻</button>
+        <p>僅在校準且讀值有效時生效：達門檻會拒絕關鎖；已上鎖持續 10 秒後請求開鎖，並暫停音效。門檻越高，越容易達到低電條件。</p>
+        <button id="economy">切換省電取樣</button></article>
+      </section>
+      <section id="logs" hidden>
+        <div class="title"><small>LittleFS ／ 循環紀錄</small><h2>Log 系統</h2></div>
+        <article><h3>紀錄設定</h3>
+          <label class="check"><input type="checkbox" id="logEnabled">啟用事件與硬體操作紀錄</label>
+          <p>紀錄預設關閉。啟用後先在 RAM 暫存，裝置待命時批次寫入 LittleFS；最多保留 640 筆（8 個輪替檔案），音檔上傳會保留 log 所需空間。突發斷電可能遺失尚未寫入的暫存紀錄。</p>
+          <label for="logPageSize">每次查看筆數
+            <select id="logPageSize">
+              <option value="10">10 筆</option>
+              <option value="30" selected>30 筆（預設）</option>
+              <option value="50">50 筆</option>
+              <option value="100">100 筆</option>
+            </select>
+          </label>
+          <div class="actions"><button id="saveLogSetting">套用紀錄設定</button><button id="refreshLogs">重新整理</button><button id="clearLogs">刪除全部紀錄</button></div>
+          <p id="logSummary" role="status">尚未讀取紀錄</p>
+        </article>
+        <article><h3>事件紀錄</h3>
+          <ol id="eventLogs" class="event-list" aria-label="事件與硬體操作紀錄"></ol>
+          <div class="actions"><button id="newerLogs">更新的紀錄</button><button id="olderLogs">更舊的紀錄</button></div>
+        </article>
       </section>
       <section id="latch" hidden>
         <div class="title"><small>D14 ／ SG90</small><h2>卡榫角度設定</h2></div>

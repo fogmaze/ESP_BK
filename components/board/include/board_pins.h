@@ -1,5 +1,6 @@
 #pragma once
 #define BK_WARNING_LED  13
+#define BK_TILT         33
 #define BK_LIMIT_OPEN   32
 #define BK_LIMIT_CLOSED 23
 #define BK_IN3          19
