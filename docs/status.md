@@ -20,6 +20,7 @@
 ## 驗證與下一步
 
 - 2027-01-02：依手機測試需求，管理頁改為每次連線都呼叫 `requestDevice()` 顯示掃描選擇器，不再自動重用既有網站授權設備；Node BLE 測試、JavaScript 語法及 `git diff --check` 通過。尚未在 iPhone Bluefy 確認選單顯示及裝置可見性。
+- 2027-01-02：已確認 GitHub Pages 提供的 `ble.js` 使用 `requestDevice()`，但 iPhone Bluefy 仍回報連線中斷。管理頁新增連線階段顯示，斷線訊息附上當時階段，方便分辨選單未開啟、GATT 建立或後續服務流程；Node BLE 測試與 JavaScript 語法通過。尚待 Bluefy 回報具體階段，未在手機實測。
 - 2027-01-02：修正管理頁重連時重新從請求編號 1 起算，造成仍存續 BLE 連線拒絕 `get_info` 並顯示「請求編號重複」的情況。編號保存於瀏覽器本站資料並跨頁面連線遞增；若韌體 session 編號較高，收到 `duplicate_id` 後會提高編號重送。Node 重連回歸測試、既有協定測試、JavaScript 語法及 `git diff --check` 通過。尚未以手機／瀏覽器和實機驗證 HID 保留連線時的重連。
 - 2027-01-02：管理網頁配色更新為粉色系，統一頁面背景、卡片、標頭、選單、主要按鈕、輸入框、焦點與停止操作色；平台行為、協定及機構邏輯未變。JavaScript 語法、`git diff --check`、本機伺服器載入及瀏覽器視覺檢查通過；實機 BLE 與裝置畫面仍待驗證。
 - 2027-01-02：依硬體時鐘限制取消 Light Sleep／極度模式，完成一般與 Modem Sleep 兩種選項。Modem 模式保留 BLE 廣播，連線時暫停省電；低電每 5 秒監測。觸碰／放開改用警示頁單一降幅門檻，未觸碰時持續緩慢追蹤基準，不另做每小時校正。PlatformIO `feature-debug` 建置、Node 主機測試 12 項、觸控與鎖控 GCC 模擬、JavaScript 語法及 `git diff --check` 通過；尚未在板上量測省電電流或驗證 BLE 連線／斷線切換。

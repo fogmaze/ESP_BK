@@ -136,10 +136,13 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     };
     globalThis.window = {isSecureContext:true};
     let requestOptions;
+    const progress = [];
+    let closeReason;
     Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{
         requestDevice:async options=>{requestOptions=options;return device;}
     }});
-    const client = new Client(new BluetoothLink(), () => {});
+    const client = new Client(new BluetoothLink(), reason=>{closeReason=reason;},
+        stage=>progress.push(stage));
     t.after(async()=>{
         client.close();
         delete navigator.bluetooth;
@@ -151,12 +154,15 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     await client.connect();
     assert.deepEqual(requestOptions.filters,[{services:[SERVICE]}]);
     assert.equal(client.link.selectionMethod,'requestDevice');
+    assert.match(progress[0],/等待裝置掃描選單/);
+    assert.match(progress[1],/已選取 BK_ESP/);
     assert.equal(client.info.close_enabled,true);
     assert.equal(client.info.firmware_version,'feature-debug-1');
     assert.equal((await client.request({cmd:'ping'})).data.pong,true);
     await assert.rejects(client.request({cmd:'unlock'}), /未知指令/);
     device.dispatchEvent(new Event('gattserverdisconnected'));
     assert.ok(client.closed && !enabled);
+    assert.match(closeReason,/管理資料通知已啟用/);
 });
 
 test('Web Bluetooth always opens the device chooser, including for previously permitted devices', async t => {

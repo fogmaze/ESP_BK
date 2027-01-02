@@ -70,9 +70,10 @@ export class Client {
     tail = Promise.resolve();
     closed = false;
 
-    constructor(link, onClose) {
+    constructor(link, onClose, onProgress = () => {}) {
         this.link = link;
         this.onClose = onClose;
+        this.onProgress = onProgress;
     }
 
     async connect() {
@@ -80,7 +81,7 @@ export class Client {
             if (this.closed) return;
             try { this.lines.feed(bytes, msg => this.receive(msg)); }
             catch (err) { this.close(err.message); }
-        }, () => this.close('藍牙連線已中斷'));
+        }, reason => this.close(reason), stage => this.onProgress(stage));
         if (this.link.authorized)
             this.info = (await this.request({cmd:'get_info'})).data;
     }

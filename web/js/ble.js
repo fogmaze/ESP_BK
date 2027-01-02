@@ -5,26 +5,42 @@ const OWNER_STATUS = '6e400102-b5a3-f393-e0a9-e50e24dcca9e';
 const OWNER_ACTION = '6e400103-b5a3-f393-e0a9-e50e24dcca9e';
 
 export class BluetoothLink {
-    async open(onBytes, onDisconnect) {
+    async open(onBytes, onDisconnect, onProgress = () => {}) {
         if (!window.isSecureContext || !navigator.bluetooth) {
             throw Error('請在支援 Web Bluetooth 的瀏覽器使用 HTTPS 或 localhost。');
         }
         const bluetooth = navigator.bluetooth;
+        this.phase = '等待裝置掃描選單（requestDevice）';
+        onProgress(this.phase);
         const device = await this.selectDevice(bluetooth);
         this.device = device;
         this.onBytes = onBytes;
-        this.lost = onDisconnect;
+        this.phase = `已選取 ${device.name || '裝置'}，正在建立 GATT 連線`;
+        onProgress(this.phase);
+        this.lost = () => onDisconnect(`已選取裝置後連線中斷（${this.phase}）`);
         device.addEventListener('gattserverdisconnected', this.lost);
         const server = await device.gatt.connect();
+        this.phase = 'GATT 已連線，正在讀取擁有者服務';
+        onProgress(this.phase);
         const ownerService = await server.getPrimaryService(OWNER_SERVICE);
         this.ownerStatusCharacteristic = await ownerService.getCharacteristic(OWNER_STATUS);
         this.ownerActionCharacteristic = await ownerService.getCharacteristic(OWNER_ACTION);
         this.ownerStatus = await this.readOwnerStatus();
+        this.phase = '已讀取綁定狀態';
+        onProgress(this.phase);
         if (this.ownerStatus.bound) {
             if (!this.ownerStatus.owner) throw Error('此手機不是已綁定的擁有者');
+            this.phase = '正在驗證擁有者連線';
+            onProgress(this.phase);
             this.ownerStatus = await this.waitForOwner(true);
+            this.phase = '正在啟用管理資料通知';
+            onProgress(this.phase);
             await this.enableProtocol(onBytes);
+            this.phase = '管理資料通知已啟用';
+        } else {
+            this.phase = '未綁定設備已連線';
         }
+        onProgress(this.phase);
         return device.name;
     }
 

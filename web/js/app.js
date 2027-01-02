@@ -150,6 +150,8 @@ el('connect').onclick = async () => {
     if (client) return client.close();
     const link = new Client(new BluetoothLink(), reason => {
         if (client === link) reset(reason);
+    }, stage => {
+        if (client === link) show('connection', stage);
     });
     client = link;
     el('connect').disabled = true;
