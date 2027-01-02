@@ -1,6 +1,13 @@
 const encoder = new TextEncoder();
 const REQUEST_ID_KEY = 'bk-esp-request-id';
 const MAX_REQUEST_ID = 0xffffffff;
+
+export function errorText(error) {
+    const detail = typeof error === 'string' ? error : error?.message;
+    const name = error?.name && error.name !== 'Error' ? error.name : '';
+    return [name, detail].filter(Boolean).join(' · ') || '瀏覽器未提供錯誤原因';
+}
+
 const errors = {
     stationary_unverified:'連線裝置使用舊版韌體，該版本未啟用關鎖', reserve_required:'電池讀值偏低，請先充電',
     check_interlocks:'目前鎖芯狀態無法執行此動作，請查看端點、卡榫與故障讀值',
@@ -82,8 +89,10 @@ export class Client {
             try { this.lines.feed(bytes, msg => this.receive(msg)); }
             catch (err) { this.close(err.message); }
         }, reason => this.close(reason), stage => this.onProgress(stage));
-        if (this.link.authorized)
+        if (this.link.authorized) {
+            this.onProgress('正在讀取裝置資訊（get_info）');
             this.info = (await this.request({cmd:'get_info'})).data;
+        }
     }
 
     request(command) {
@@ -93,7 +102,6 @@ export class Client {
     }
 
     async send(command) {
-        if (this.closed) throw Error('連線已中斷');
         if (!command || !/^[a-z_0-9]{1,39}$/.test(command.cmd) || typeof command.cmd !== 'string') {
             throw Error('請輸入包含 cmd 的 JSON 物件');
         }
@@ -102,33 +110,28 @@ export class Client {
         }
         let step = 1;
         for (;;) {
+            if (this.closed) throw Error('連線已中斷');
             const request = {...command, id: nextRequestId(step)};
             const bytes = encoder.encode(JSON.stringify(request) + '\n');
             if (bytes.length > 513) throw Error('指令超過 512 bytes');
             const response = new Promise((resolve, reject) => {
-                const timer = setTimeout(() => this.close('裝置回覆逾時，請重新連線'), 6000);
+                const timer = setTimeout(() => this.close(`${request.cmd} 回覆逾時，請重新連線`), 6000);
                 this.pending = {resolve, reject, timer, request};
             });
             // Wait for both the last GATT write and its response before sending again.
-            const write = this.link.write(bytes).catch(err => { this.close(err.message); throw err; });
-            const outcome = await Promise.race([
-                response.then(result => ({kind:'response',result}),
-                    error => ({kind:'response',error})),
-                write.then(() => ({kind:'write'}),
-                    error => ({kind:'write',error}))
-            ]);
-            if (outcome.kind === 'write') {
-                if (outcome.error) throw outcome.error;
-                return await response;
-            }
-            if (outcome.error) {
-                if (outcome.error.code !== 'duplicate_id') throw outcome.error;
+            const write = this.link.write(bytes).catch(err => {
+                this.close(`寫入 ${request.cmd} 失敗（${errorText(err)}）`);
+                throw err;
+            });
+            try {
+                const [, result] = await Promise.all([write, response]);
+                return result;
+            } catch (err) {
+                if (this.closed || err?.code !== 'duplicate_id') throw err;
+                // A rejection notification can precede completion of the final write.
                 await write;
                 step *= 2;
-                continue;
             }
-            await write;
-            return outcome.result;
         }
     }
 
@@ -140,7 +143,7 @@ export class Client {
         if (msg.ok) p.resolve(msg);
         else {
             const error = Error(errors[msg.error] || msg.error || '指令遭拒');
-            error.code = msg.error;
+            if (msg.id === p.request.id) error.code = msg.error;
             p.reject(error);
         }
     }

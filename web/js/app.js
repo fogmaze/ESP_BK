@@ -1,5 +1,5 @@
-import {BluetoothLink} from './ble.js?v=connection-source1';
-import {Client} from './protocol.js?v=lock-diagnostics1';
+import {BluetoothLink} from './ble.js';
+import {Client, errorText} from './protocol.js';
 import {fetchLogWindow} from './log_reader.js';
 
 const el = id => document.getElementById(id);
@@ -126,7 +126,7 @@ function reset(reason) {
     el('target').value = 90;
     el('isolated').checked = false;
     show('connection', '未連線');
-    show('connect', '連接裝置');
+    show('connect', '掃描並連接');
     el('connect').disabled = false;
     el('restart').disabled = true;
     for (const key of ['name','version','security']) show(key, null);
@@ -143,14 +143,16 @@ async function poll(link) {
             if (client === link) display(reply.data);
         }
         if (client === link) pollTimer = setTimeout(() => poll(link), 180);
-    } catch (err) { link.close(err.message); }
+    } catch (err) { link.close(`讀取裝置狀態失敗（${errorText(err)}）`); }
 }
 
 el('connect').onclick = async () => {
     if (client) return client.close();
+    let phase = '檢查 Web Bluetooth';
     const link = new Client(new BluetoothLink(), reason => {
         if (client === link) reset(reason);
     }, stage => {
+        phase = stage;
         if (client === link) show('connection', stage);
     });
     client = link;
@@ -180,7 +182,11 @@ el('connect').onclick = async () => {
         show('connect', '中斷連線');
         el('connect').disabled = false;
         poll(link);
-    } catch (err) { link.close(err.name === 'NotFoundError' ? '未選取裝置' : err.message); }
+    } catch (err) {
+        const cancelled = !link.link.device && err?.name === 'NotFoundError';
+        link.close(cancelled ? '未選取裝置或找不到符合條件的裝置，請重新掃描。'
+            : `${phase} 失敗（${errorText(err)}）`);
+    }
 };
 
 async function action(cmd, topic, feedback) {

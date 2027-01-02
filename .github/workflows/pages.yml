@@ -33,6 +33,13 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      - name: Version JavaScript modules to avoid stale Bluetooth clients
+        run: |
+          sed -i -E "s/\.js(['\"])/.js?v=$GITHUB_SHA\1/g" web/index.html web/js/*.js
+          grep -Fq "js/app.js?v=$GITHUB_SHA" web/index.html
+          grep -Fq "ble.js?v=$GITHUB_SHA" web/js/app.js
+          grep -Fq "protocol.js?v=$GITHUB_SHA" web/js/app.js
+
       - name: Upload website
         uses: actions/upload-pages-artifact@v4
         with:

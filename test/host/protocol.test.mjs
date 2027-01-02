@@ -53,7 +53,7 @@ test('byte-wise UTF-8', () => {
     assert.deepEqual(values,[{name:'車鎖'},{}]);
 });
 
-test('client keeps request IDs increasing when reconnecting on the same BLE link', async () => {
+async function checkReconnect(timing) {
     requestIdValues.clear();
     let lastId = 40, receive;
     const makeLink = () => ({
@@ -65,7 +65,9 @@ test('client keeps request IDs increasing when reconnecting on the same BLE link
                 ? {id:request.id,ok:false,error:'duplicate_id'}
                 : (lastId = request.id, {id:request.id,ok:true,
                     data:{firmware_version:'feature-debug-1'}});
-            receive(new TextEncoder().encode(JSON.stringify(response)+'\n'));
+            const notify = () => receive(new TextEncoder().encode(JSON.stringify(response)+'\n'));
+            if (timing === 'before') notify();
+            else setImmediate(notify);
         },
         close:()=>{}
     });
@@ -77,6 +79,38 @@ test('client keeps request IDs increasing when reconnecting on the same BLE link
     assert.ok(lastId > 40);
     assert.equal(Number(requestIdValues.get('bk-esp-request-id')), lastId);
     second.close();
+}
+
+test('retries duplicate IDs notified before write completion', () => checkReconnect('before'));
+test('retries duplicate IDs notified after write completion', () => checkReconnect('after'));
+
+test('a duplicate rejection cannot retry a command after disconnect', async () => {
+    let writes = 0;
+    const client = new Client({
+        write:async bytes=>{
+            if (++writes > 1) throw Error('unexpected write after disconnect');
+            const {id} = JSON.parse(new TextDecoder().decode(bytes));
+            client.receive({id,ok:false,error:'duplicate_id'});
+            client.close('測試斷線');
+        },
+        close:()=>{}
+    },()=>{});
+    await assert.rejects(client.request({cmd:'bench_close'}));
+    assert.equal(writes,1);
+});
+
+test('never retries a command on an uncorrelated duplicate rejection', async () => {
+    let writes = 0;
+    const client = new Client({
+        write:async()=>{
+            if (++writes > 1) throw Error('unexpected retry');
+            client.receive({id:null,ok:false,error:'duplicate_id'});
+        },
+        close:()=>{}
+    },()=>{});
+    await assert.rejects(client.request({cmd:'bench_unlock'}), /請求編號重複/);
+    assert.equal(writes,1);
+    client.close();
 });
 
 test('settings reach the handler and a repeated stop remains available', () => {
@@ -100,7 +134,7 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     const child = spawn(bin, []);
     const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     const tx = new EventTarget(), device = new EventTarget();
-    let enabled = false;
+    let enabled = false, connections = 0;
     const ownerStatus = {readValue:async()=>{
         const bytes = Uint8Array.of(1,1,1,0);
         return new DataView(bytes.buffer);
@@ -125,7 +159,7 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     }};
     device.name = 'BK_ESP';
     device.gatt = {
-        connect: async()=>device.gatt, disconnect:()=>{ enabled=false; },
+        connect: async()=>{ connections++; return device.gatt; }, disconnect:()=>{ enabled=false; },
         getPrimaryService:async id=>{
             if (id===OWNER_SERVICE)
                 return {getCharacteristic:async uuid=>uuid.includes('6e400102')
@@ -152,6 +186,7 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
         await exit;
     });
     await client.connect();
+    assert.equal(connections,1);
     assert.deepEqual(requestOptions.filters,[{services:[SERVICE]}]);
     assert.equal(client.link.selectionMethod,'requestDevice');
     assert.match(progress[0],/等待裝置掃描選單/);

@@ -19,10 +19,10 @@ export class BluetoothLink {
         onProgress(this.phase);
         this.lost = () => onDisconnect(`已選取裝置後連線中斷（${this.phase}）`);
         device.addEventListener('gattserverdisconnected', this.lost);
-        const server = await device.gatt.connect();
+        this.server = await device.gatt.connect();
         this.phase = 'GATT 已連線，正在讀取擁有者服務';
         onProgress(this.phase);
-        const ownerService = await server.getPrimaryService(OWNER_SERVICE);
+        const ownerService = await this.server.getPrimaryService(OWNER_SERVICE);
         this.ownerStatusCharacteristic = await ownerService.getCharacteristic(OWNER_STATUS);
         this.ownerActionCharacteristic = await ownerService.getCharacteristic(OWNER_ACTION);
         this.ownerStatus = await this.readOwnerStatus();
@@ -78,10 +78,8 @@ export class BluetoothLink {
 
     async enableProtocol(onBytes) {
         if (this.authorized) return;
-        const server = this.device.gatt.connected
-            ? this.device.gatt
-            : await this.device.gatt.connect();
-        const service = await server.getPrimaryService(SERVICE);
+        if (this.closed) throw Error('連線已中斷');
+        const service = await this.server.getPrimaryService(SERVICE);
         this.rx = await service.getCharacteristic(RX);
         this.tx = await service.getCharacteristic(TX);
         this.changed = e => {

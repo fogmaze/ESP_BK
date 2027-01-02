@@ -19,6 +19,7 @@
 
 ## 驗證與下一步
 
+- 2027-01-02：管理頁改用「掃描並連接」，Pages 發布時依提交 SHA 更新 JavaScript 網址。已在主機重現並修正掃描錯誤被顯示為「已中斷連線」、找不到服務被誤報為未選取，以及寫入完成後才收到 `duplicate_id` 時漏掉重試。Node 主機測試 17 項、JavaScript 語法、模擬 Pages 版本替換與 `git diff --check` 通過。下一步在 iPhone Bluefy 核對新版按鈕、掃描選單、選取後的提示及 HID 保留連線時的重連。手機未跳選單的實際原因仍待確認。本次未變更或燒錄韌體。
 - 2027-01-02：依手機測試需求，管理頁改為每次連線都呼叫 `requestDevice()` 顯示掃描選擇器，不再自動重用既有網站授權設備；Node BLE 測試、JavaScript 語法及 `git diff --check` 通過。尚未在 iPhone Bluefy 確認選單顯示及裝置可見性。
 - 2027-01-02：已確認 GitHub Pages 提供的 `ble.js` 使用 `requestDevice()`，但 iPhone Bluefy 仍回報連線中斷。管理頁新增連線階段顯示，斷線訊息附上當時階段，方便分辨選單未開啟、GATT 建立或後續服務流程；Node BLE 測試與 JavaScript 語法通過。尚待 Bluefy 回報具體階段，未在手機實測。
 - 2027-01-02：修正管理頁重連時重新從請求編號 1 起算，造成仍存續 BLE 連線拒絕 `get_info` 並顯示「請求編號重複」的情況。編號保存於瀏覽器本站資料並跨頁面連線遞增；若韌體 session 編號較高，收到 `duplicate_id` 後會提高編號重送。Node 重連回歸測試、既有協定測試、JavaScript 語法及 `git diff --check` 通過。尚未以手機／瀏覽器和實機驗證 HID 保留連線時的重連。
