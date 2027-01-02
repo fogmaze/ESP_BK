@@ -1,4 +1,6 @@
 const encoder = new TextEncoder();
+const REQUEST_ID_KEY = 'bk-esp-request-id';
+const MAX_REQUEST_ID = 0xffffffff;
 const errors = {
     stationary_unverified:'連線裝置使用舊版韌體，該版本未啟用關鎖', reserve_required:'電池讀值偏低，請先充電',
     check_interlocks:'目前鎖芯狀態無法執行此動作，請查看端點、卡榫與故障讀值',
@@ -29,6 +31,21 @@ const errors = {
     duplicate_id: '請求編號重複', line_too_long: '訊息過長'
 };
 
+function nextRequestId(step = 1) {
+    const storage = globalThis.localStorage;
+    const saved = storage.getItem(REQUEST_ID_KEY);
+    const previous = saved === null ? 0 : Number(saved);
+    if (saved !== null && (!/^[1-9]\d*$/.test(saved) || !Number.isSafeInteger(previous) ||
+        previous > MAX_REQUEST_ID)) {
+        throw Error('瀏覽器保存的請求編號無效，請清除本站資料後重新連線');
+    }
+    if (previous === MAX_REQUEST_ID)
+        throw Error('請求編號已用盡，請重新啟動裝置後清除本站資料');
+    const id = Math.min(previous + step, MAX_REQUEST_ID);
+    storage.setItem(REQUEST_ID_KEY, String(id));
+    return id;
+}
+
 export class JsonLines {
     buffer = new Uint8Array(1024);
     length = 0;
@@ -51,7 +68,6 @@ export class JsonLines {
 export class Client {
     lines = new JsonLines();
     tail = Promise.resolve();
-    id = 0;
     closed = false;
 
     constructor(link, onClose) {
@@ -83,17 +99,36 @@ export class Client {
         if (Object.keys(command).some(k => !['id','cmd','topic'].includes(k))) {
             throw Error('目前只支援 cmd 與 topic，id 由網頁編排');
         }
-        const request = {...command, id: ++this.id};
-        const bytes = encoder.encode(JSON.stringify(request) + '\n');
-        if (bytes.length > 513) throw Error('指令超過 512 bytes');
-        const response = new Promise((resolve, reject) => {
-            const timer = setTimeout(() => this.close('裝置回覆逾時，請重新連線'), 6000);
-            this.pending = {resolve, reject, timer, request};
-        });
-        // Wait for both the last GATT write and its response before sending again.
-        const write = this.link.write(bytes).catch(err => { this.close(err.message); throw err; });
-        const [, result] = await Promise.all([write, response]);
-        return result;
+        let step = 1;
+        for (;;) {
+            const request = {...command, id: nextRequestId(step)};
+            const bytes = encoder.encode(JSON.stringify(request) + '\n');
+            if (bytes.length > 513) throw Error('指令超過 512 bytes');
+            const response = new Promise((resolve, reject) => {
+                const timer = setTimeout(() => this.close('裝置回覆逾時，請重新連線'), 6000);
+                this.pending = {resolve, reject, timer, request};
+            });
+            // Wait for both the last GATT write and its response before sending again.
+            const write = this.link.write(bytes).catch(err => { this.close(err.message); throw err; });
+            const outcome = await Promise.race([
+                response.then(result => ({kind:'response',result}),
+                    error => ({kind:'response',error})),
+                write.then(() => ({kind:'write'}),
+                    error => ({kind:'write',error}))
+            ]);
+            if (outcome.kind === 'write') {
+                if (outcome.error) throw outcome.error;
+                return await response;
+            }
+            if (outcome.error) {
+                if (outcome.error.code !== 'duplicate_id') throw outcome.error;
+                await write;
+                step *= 2;
+                continue;
+            }
+            await write;
+            return outcome.result;
+        }
     }
 
     receive(msg) {
@@ -102,7 +137,11 @@ export class Client {
         clearTimeout(p.timer);
         this.pending = null;
         if (msg.ok) p.resolve(msg);
-        else p.reject(Error(errors[msg.error] || msg.error || '指令遭拒'));
+        else {
+            const error = Error(errors[msg.error] || msg.error || '指令遭拒');
+            error.code = msg.error;
+            p.reject(error);
+        }
     }
 
     close(reason = '已中斷連線') {

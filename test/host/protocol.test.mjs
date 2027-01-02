@@ -10,7 +10,20 @@ import {Client, JsonLines} from '../../web/js/protocol.js';
 import {BluetoothLink, SERVICE, OWNER_SERVICE, RX, TX} from '../../web/js/ble.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'bk-core-'));
-after(() => rmSync(dir, {recursive:true, force:true}));
+const requestIdValues = new Map();
+const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+Object.defineProperty(globalThis, 'localStorage', {
+    configurable:true,
+    value:{
+        getItem:key=>requestIdValues.get(key) ?? null,
+        setItem:(key,value)=>requestIdValues.set(key,String(value))
+    }
+});
+after(() => {
+    rmSync(dir, {recursive:true, force:true});
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else delete globalThis.localStorage;
+});
 const bin = join(dir,'protocol.exe');
 execFileSync('gcc', ['-std=c11','-Wall','-Wextra','-Werror','-D__USE_MINGW_ANSI_STDIO=1',
     '-Icomponents/bk_core/include','components/bk_core/protocol.c','test/host/runner.c','-o',bin]);
@@ -38,6 +51,32 @@ test('byte-wise UTF-8', () => {
     const parser = new JsonLines(), values = [];
     for (const byte of Buffer.from('{"name":"車鎖"}\n{}\n')) parser.feed([byte], m=>values.push(m));
     assert.deepEqual(values,[{name:'車鎖'},{}]);
+});
+
+test('client keeps request IDs increasing when reconnecting on the same BLE link', async () => {
+    requestIdValues.clear();
+    let lastId = 40, receive;
+    const makeLink = () => ({
+        authorized:true,
+        open:async onBytes=>{ receive = onBytes; return 'BK_ESP'; },
+        write:async bytes=>{
+            const request = JSON.parse(new TextDecoder().decode(bytes));
+            const response = request.id <= lastId
+                ? {id:request.id,ok:false,error:'duplicate_id'}
+                : (lastId = request.id, {id:request.id,ok:true,
+                    data:{firmware_version:'feature-debug-1'}});
+            receive(new TextEncoder().encode(JSON.stringify(response)+'\n'));
+        },
+        close:()=>{}
+    });
+    const first = new Client(makeLink(),()=>{});
+    await first.connect();
+    first.close();
+    const second = new Client(makeLink(),()=>{});
+    await second.connect();
+    assert.ok(lastId > 40);
+    assert.equal(Number(requestIdValues.get('bk-esp-request-id')), lastId);
+    second.close();
 });
 
 test('settings reach the handler and a repeated stop remains available', () => {
