@@ -146,12 +146,6 @@ async function poll(link) {
     } catch (err) { link.close(err.message); }
 }
 
-function connectionSource(link) {
-    return link.link.selectionMethod === 'getDevices'
-        ? 'getDevices 已授權設備'
-        : 'requestDevice 掃描選取';
-}
-
 el('connect').onclick = async () => {
     if (client) return client.close();
     const link = new Client(new BluetoothLink(), reason => {
@@ -169,7 +163,7 @@ el('connect').onclick = async () => {
             : '尚未綁定；請按「綁定此設備」並完成系統配對');
         if (!link.link.authorized) {
             show('name', link.name);
-            show('connection', `已連線，尚未綁定（${connectionSource(link)}）`);
+            show('connection', '已連線，尚未綁定（requestDevice 掃描選取）');
             show('connect', '中斷連線');
             el('connect').disabled = false;
             controls();
@@ -180,7 +174,7 @@ el('connect').onclick = async () => {
         show('name', link.name);
         show('version', link.info.firmware_version);
         show('security', link.info.ble.encrypted && link.info.ble.bonded ? '擁有者已配對並加密' : '未完成擁有者配對');
-        show('connection', `已連線（${connectionSource(link)}）`);
+        show('connection', '已連線（requestDevice 掃描選取）');
         show('connect', '中斷連線');
         el('connect').disabled = false;
         poll(link);

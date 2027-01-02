@@ -3,7 +3,6 @@ export const SERVICE = uuid(1), RX = uuid(2), TX = uuid(3);
 export const OWNER_SERVICE = '6e400101-b5a3-f393-e0a9-e50e24dcca9e';
 const OWNER_STATUS = '6e400102-b5a3-f393-e0a9-e50e24dcca9e';
 const OWNER_ACTION = '6e400103-b5a3-f393-e0a9-e50e24dcca9e';
-const DEVICE_NAME = 'BK_ESP';
 
 export class BluetoothLink {
     async open(onBytes, onDisconnect) {
@@ -30,14 +29,6 @@ export class BluetoothLink {
     }
 
     async selectDevice(bluetooth) {
-        if (typeof bluetooth.getDevices === 'function') {
-            const permitted = (await bluetooth.getDevices())
-                .filter(device => device.name === DEVICE_NAME);
-            if (permitted.length === 1) {
-                this.selectionMethod = 'getDevices';
-                return permitted[0];
-            }
-        }
         this.selectionMethod = 'requestDevice';
         return bluetooth.requestDevice({
             filters: [{ services: [SERVICE] }],

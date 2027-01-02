@@ -159,7 +159,7 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     assert.ok(client.closed && !enabled);
 });
 
-test('Web Bluetooth reuses a single previously permitted BK_ESP without scanning', async t => {
+test('Web Bluetooth always opens the device chooser, including for previously permitted devices', async t => {
     const device = new EventTarget();
     const status = Uint8Array.of(0,0,0,0);
     device.name = 'BK_ESP';
@@ -175,8 +175,11 @@ test('Web Bluetooth reuses a single previously permitted BK_ESP without scanning
     };
     globalThis.window = {isSecureContext:true};
     Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{
-        getDevices:async()=>[device],
-        requestDevice:async()=>assert.fail('should reuse the permitted device')
+        getDevices:async()=>assert.fail('must use the device chooser'),
+        requestDevice:async options=>{
+            assert.deepEqual(options.filters,[{services:[SERVICE]}]);
+            return device;
+        }
     }});
     const link = new BluetoothLink();
     t.after(()=>{
@@ -186,7 +189,7 @@ test('Web Bluetooth reuses a single previously permitted BK_ESP without scanning
     });
     await link.open(()=>{},()=>{});
     assert.equal(link.device,device);
-    assert.equal(link.selectionMethod,'getDevices');
+    assert.equal(link.selectionMethod,'requestDevice');
     assert.equal(link.ownerStatus.bound,false);
 });
 

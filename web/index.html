@@ -32,7 +32,7 @@
         <div class="title"><small>BLE ／ 擁有者配對</small><h2>藍芽</h2></div>
         <article><h3>設備綁定</h3>
           <p>首次綁定由第一個完成 BLE 配對的設備成為擁有者。附近設備可能搶先綁定；此原型尚未要求車鎖上的實體確認。取消綁定會清除 ESP32 端 Bond 並停用自動開鎖；若要重新綁定同一手機，先在手機藍牙設定中移除 BK_ESP，再回到此頁重新連線配對。</p>
-          <p>裝置提供 HOGP Consumer Control HID profile；HID 與網頁使用的 NUS 是同一 GATT 伺服器上的服務，可共用連線。網頁會優先重用此來源已授權的 BK_ESP，若沒有唯一授權設備才掃描；手機與瀏覽器是否重用系統既有連線仍依平台而異。韌體也支援第二條連線作為相容方式。背景自動重連取決於手機平台與省電策略，請在測試台實測。HID 媒體按鍵目前未連結 D4。</p>
+          <p>裝置提供 HOGP Consumer Control HID profile；HID 與網頁使用的 NUS 是同一 GATT 伺服器上的服務，可共用連線。每次連線都會開啟裝置掃描選單，即使此來源先前已授權 BK_ESP；裝置須出現在可連線掃描結果中。韌體也支援第二條連線作為相容方式。背景自動重連取決於手機平台與省電策略，請在測試台實測。HID 媒體按鍵目前未連結 D4。</p>
           <p id="ownerStatus" role="status">尚未連線</p>
           <div class="actions"><button id="bindOwner">綁定此設備</button><button id="unbindOwner">取消綁定</button></div>
         </article>

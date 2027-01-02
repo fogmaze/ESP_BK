@@ -19,7 +19,7 @@
 - 首次成功綁定者成為唯一擁有者；首次註冊沒有實體確認，附近設備可能搶先綁定。取消綁定會清除 ESP32 端擁有者 Bond 並停用 Keyless，也會中斷連線。手機作業系統可能保留舊 Bond；同一手機重新綁定前，先在系統藍牙設定中移除 `BK_ESP`，再由管理頁重新配對。解除或遺失 Bond 後的其他實體復原流程尚未實作。
 - 實體復原按鈕配置在 D17，內部上拉，按下接地並經 40 ms 消抖。按下時清除 ESP32 端 owner identity、BLE Bond 與 Keyless 設定，並中斷目前 BLE 連線；若正等待初次配對則取消該連線。若沒有 owner 或待配對狀態則不改變綁定資料。手機端 Bond 不會由 ESP32 清除，重新配對前須在手機系統藍牙設定移除 `BK_ESP`。D17 不可再接 L9110S A 通道。
 - 廣播包含 HID Service `0x1812`、Generic HID 外觀及 NUS 服務 UUID；`BK_ESP` 完整名稱放在 scan response。Web Bluetooth 以 NUS 服務 UUID 篩選，不依賴 scan response 的名稱篩選。HOGP 提供 Consumer Control Report Map、HID Information、Protocol Mode、Control Point 與一個輸入報告。報告目前沒有連結 D4，僅供手機系統辨識 HID profile 並管理連線；OS 背景自動重連需依目標手機實測，不能保證。
-- HID 與 NUS 可在同一 GATT 連線上存取；手機作業系統與瀏覽器是否共用已建立的連線，依平台而異。管理頁會先用 Web Bluetooth `getDevices()` 重用此網頁來源先前授權的唯一 `BK_ESP`，找不到唯一已授權設備時才開啟掃描選擇器。已綁定 owner 連線時，只要仍有可用名額，韌體會繼續廣播，供需要另建連線的平台使用；最多兩條，第三條會被拒絕。未綁定期間只接受一條連線，避免另一個對端加入首次配對流程。
+- HID 與 NUS 可在同一 GATT 連線上存取；手機作業系統與瀏覽器是否共用已建立的連線，依平台而異。管理頁每次連線都使用 Web Bluetooth `requestDevice()` 顯示掃描選擇器，即使此網頁來源先前已授權 `BK_ESP`；掃描結果須包含可連線裝置。已綁定 owner 連線時，只要仍有可用名額，韌體會繼續廣播，供需要另建連線的平台使用；最多兩條，第三條會被拒絕。未綁定期間只接受一條連線，避免另一個對端加入首次配對流程。
 - Keyless 共用已綁定 owner BLE 連線狀態，不區分 HID 或 NUS 管理用途。NUS 指令及通知仍只允許 owner 加密連線；未綁定時可建立 BLE 連線，但不會因此獲得管理權或觸發 Keyless。
 - UTF-8 JSON Lines，每則訊息結尾送出實際的 LF（`0x0A`）。接收端支援跨包重組與同包多行。韌體每行最多接收 512 bytes（不含 LF），送出最多 1024 bytes（含 LF）。超長輸入丟棄到下一個 LF。
 - 每個請求包含 `id`、`cmd` 與選用的 `topic`，拒絕重複欄位。角度與設定值使用字串。
@@ -55,7 +55,7 @@ D27 原始計數讀取失敗時回傳 null。
 
 入口為 [web/index.html](../web/index.html)，樣式在 `web/css/`，連線、協定與介面分別在 `web/js/` 的 `ble.js`、`protocol.js`、`app.js`。
 
-在根目錄執行 `python -m http.server 8765 --bind 127.0.0.1 --directory web`，同機開啟[管理頁](http://127.0.0.1:8765/)。手機使用 HTTPS 與支援 Web Bluetooth 的瀏覽器。若同一瀏覽器來源先前已授權 `BK_ESP`，管理頁會優先直接重用授權設備，不要求重新掃描；首次使用或沒有唯一授權設備時才顯示掃描選擇器。連線狀態會標示本次使用 `getDevices` 或 `requestDevice`。
+在根目錄執行 `python -m http.server 8765 --bind 127.0.0.1 --directory web`，同機開啟[管理頁](http://127.0.0.1:8765/)。手機使用 HTTPS 與支援 Web Bluetooth 的瀏覽器。每次按下連線都會顯示 `requestDevice()` 掃描選擇器，之前是否授權不影響；裝置須出現在可連線掃描結果中。
 
 - **硬體資訊**以 `demo_state` 顯示機構狀態、兩端接點、SG90 指令角度與 PWM、觸碰、警示燈、D33 傾倒偵測及故障原因。故障優先於校正與端點摘要，兩端放開時位置未知。各功能頁共用此區，斷線時清除讀值。下方列出開發板配置、裝置名稱、韌體版本與 BLE 加密狀態。
 - **重新啟動**可由硬體資訊區的「重新啟動」按鈕送出 `restart` 指令；裝置先停止機構，再於回覆後重新啟動。

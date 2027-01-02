@@ -1,6 +1,6 @@
 # BK_ESP｜目前開發狀態
 
-目前唯一韌體為 feature-debug-1，供工作室隔離測試台驗證，不上路。管理頁新增「藍芽」頁，可綁定唯一 BLE Bond 擁有者、取消綁定及設定 Keyless。NUS 管理指令要求擁有者加密連線；自動開鎖依已綁定設備斷線 10 秒後重新連線判定。韌體已整合 HOGP Consumer Control HID；HID 與 NUS 可共用 GATT 連線，韌體另支援最多兩條連線以兼容需要分開連線的手機平台。管理頁會優先重用同來源先前授權的唯一設備，並在連線狀態顯示取得方式；手機／瀏覽器連線共享及背景自動重連尚未實機驗證。
+目前唯一韌體為 feature-debug-1，供工作室隔離測試台驗證，不上路。管理頁新增「藍芽」頁，可綁定唯一 BLE Bond 擁有者、取消綁定及設定 Keyless。NUS 管理指令要求擁有者加密連線；自動開鎖依已綁定設備斷線 10 秒後重新連線判定。韌體已整合 HOGP Consumer Control HID；HID 與 NUS 可共用 GATT 連線，韌體另支援最多兩條連線以兼容需要分開連線的手機平台。管理頁每次連線都顯示 Web Bluetooth 掃描選擇器；手機／瀏覽器連線共享及背景自動重連尚未實機驗證。
 
 藍芽頁也可啟用固定 30 分鐘無任何 BLE 連線自動上鎖；`set_auto_lock` 與 `demo_state` 的 `auto_lock_enabled` 已加入協定草案，設定保存於 NVS，重新連線或重啟重新開始無連線計時。
 
@@ -19,12 +19,13 @@
 
 ## 驗證與下一步
 
+- 2027-01-02：依手機測試需求，管理頁改為每次連線都呼叫 `requestDevice()` 顯示掃描選擇器，不再自動重用既有網站授權設備；Node BLE 測試、JavaScript 語法及 `git diff --check` 通過。尚未在 iPhone Bluefy 確認選單顯示及裝置可見性。
 - 2027-01-02：修正管理頁重連時重新從請求編號 1 起算，造成仍存續 BLE 連線拒絕 `get_info` 並顯示「請求編號重複」的情況。編號保存於瀏覽器本站資料並跨頁面連線遞增；若韌體 session 編號較高，收到 `duplicate_id` 後會提高編號重送。Node 重連回歸測試、既有協定測試、JavaScript 語法及 `git diff --check` 通過。尚未以手機／瀏覽器和實機驗證 HID 保留連線時的重連。
 - 2027-01-02：管理網頁配色更新為粉色系，統一頁面背景、卡片、標頭、選單、主要按鈕、輸入框、焦點與停止操作色；平台行為、協定及機構邏輯未變。JavaScript 語法、`git diff --check`、本機伺服器載入及瀏覽器視覺檢查通過；實機 BLE 與裝置畫面仍待驗證。
 - 2027-01-02：依硬體時鐘限制取消 Light Sleep／極度模式，完成一般與 Modem Sleep 兩種選項。Modem 模式保留 BLE 廣播，連線時暫停省電；低電每 5 秒監測。觸碰／放開改用警示頁單一降幅門檻，未觸碰時持續緩慢追蹤基準，不另做每小時校正。PlatformIO `feature-debug` 建置、Node 主機測試 12 項、觸控與鎖控 GCC 模擬、JavaScript 語法及 `git diff --check` 通過；尚未在板上量測省電電流或驗證 BLE 連線／斷線切換。
 - 2027-01-02：已上鎖時 D4 改為短按短鳴、長按持續鳴笛、雙擊靜音且不開鎖；尚未上鎖的閉鎖端或未知位置仍保留雙擊開鎖。GCC 鎖控主機模擬、PlatformIO 建置、Node 協定測試與 diff whitespace 檢查通過；尚未燒錄或實機測試。
 - 2027-01-02：藍芽頁新增「半小時沒有 BLE 連線時自動鎖車」選項，透過 `set_auto_lock` 保存於 NVS，`demo_state.auto_lock_enabled` 回報；任何連線恢復或重啟重新開始 30 分鐘計時。韌體建置成功，Node 協定／Log 測試 12 項、GCC 鎖控主機模擬、JavaScript 語法與 `git diff --check` 通過；尚未燒錄或實機驗證連線中斷計時及實際上鎖。
-- 2027-01-02：HID 已連線時，掃描式 Web Bluetooth 選擇器可能找不到停止廣播的 ESP。管理頁現優先以 `getDevices()` 重用同來源先前授權的唯一 `BK_ESP`，只有找不到唯一授權設備時才掃描。HID 與 NUS 可共用 GATT 連線；韌體保留最多兩條 link 作為平台另建連線時的相容支援，NUS 管理資料流仍限定單一連線，Keyless 依所有 owner link 整體判定。`pio run -e feature-debug`、Node 主機測試 12 項、JavaScript 語法檢查及 `git diff --check` 通過。尚未燒錄或在手機／瀏覽器實測既有授權重連及 HID/NUS 共存。
+- 2027-01-02：HID 已連線時，掃描式 Web Bluetooth 選擇器可能找不到停止廣播的 ESP。當時管理頁改為優先以 `getDevices()` 重用同來源先前授權的唯一 `BK_ESP`，只有找不到唯一授權設備時才掃描；此選擇策略已由本日較新的變更改回每次掃描。HID 與 NUS 可共用 GATT 連線；韌體保留最多兩條 link 作為平台另建連線時的相容支援，NUS 管理資料流仍限定單一連線，Keyless 依所有 owner link 整體判定。`pio run -e feature-debug`、Node 主機測試 12 項、JavaScript 語法檢查及 `git diff --check` 通過。尚未燒錄或在手機／瀏覽器實測既有授權重連及 HID/NUS 共存。
 - 2027-01-02：鎖芯頁新增 N20 行程逾時設定（500–10000 ms、預設 2000 ms），韌體設定保存於 NVS 並由 `demo_state` 回報。`pio run -e feature-debug`、Node 協定測試 8 項、GCC 鎖芯主機模擬、JavaScript 語法及 `git diff --check` 通過；尚未在實機或測試台確認設定保存與實際行程。
 - 2027-01-02：D17 實體解除綁定按鈕已加入，GPIO 以內部上拉配置；40 ms 消抖後清除 ESP32 owner／Bond、停用 Keyless 並斷線，也取消進行中的首次綁定。`pio run -e feature-debug` 成功，Node 協定測試 8 項、GCC 鎖控主機模擬與 `git diff --check` 通過。尚未燒錄新韌體、接線或驗證實體按鈕；D17 不可再接 L9110S A 通道。
 - 2027-01-01：新增 NimBLE HOGP Consumer Control HID 服務與 HID 廣播識別，Web Bluetooth 改以 NUS UUID 篩選，避免依賴 scan-response 名稱；未綁定加密連線可供稍後 owner 綁定，但不授權管理指令或 Keyless。COM3 啟動 log 曾確認 HID 初始化期間主 task stack overflow，致韌體在開始廣播前反覆重啟；將 HID 參數移出主 task stack、只配置一個 HID report 並將主 task stack 設為 6144 bytes 後，建置與燒錄成功，序列確認 `app_main` 返回且出現 `Advertising BK_ESP`。Node 協定測試 8 項、GCC 鎖控主機模擬、JavaScript 語法與 `git diff --check` 通過。尚未以網頁掃描器或手機確認裝置清單、HID 配對／OS 自動重連及鎖具行為；媒體報告目前未連結任何按鍵。
