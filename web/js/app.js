@@ -41,6 +41,8 @@ function display(next) {
         el('batteryThreshold').value = next?.battery_threshold ?? '';
     if (next?.travel_timeout !== previous?.travel_timeout)
         el('travelTimeout').value = next?.travel_timeout ?? '';
+    if (next?.startup_behavior !== previous?.startup_behavior)
+        el('startupBehavior').value = String(next?.startup_behavior ?? 1);
     if (next?.volume !== previous?.volume) el('volume').value = next?.volume ?? '';
     if (next?.tilt_volume !== previous?.tilt_volume) el('tiltVolume').value = next?.tilt_volume ?? '';
     if (next?.keyless_enabled !== previous?.keyless_enabled)
@@ -81,7 +83,7 @@ function controls() {
     for (const id of ['arm','unlock','upload','refreshFiles','saveHorn','saveTilt','testHorn','testTilt',
         'hornFile','tiltFile','gain','saveTiltVolume','calibrate','saveBatteryThreshold','powerMode','savePowerMode',
         'logEnabled','logPageSize','saveLogSetting','refreshLogs','clearLogs','newerLogs','olderLogs',
-        'autoUnlock','autoLock','travelTimeout','saveTravelTimeout'])
+        'autoUnlock','autoLock','travelTimeout','saveTravelTimeout','startupBehavior','saveStartupBehavior'])
         el(id).disabled = busy || state.pwm;
     el('bindOwner').disabled = !client || !!client.link.ownerStatus?.bound || !!pending;
     el('unbindOwner').disabled = !client || !client.link.ownerStatus?.owner || !!pending;
@@ -319,6 +321,11 @@ el('saveBatteryThreshold').onclick = () => el('batteryThreshold').reportValidity
     action('set_battery_threshold', el('batteryThreshold').value, '已儲存低電門檻');
 el('saveTravelTimeout').onclick = () => el('travelTimeout').reportValidity() &&
     action('set_travel_timeout', el('travelTimeout').value, '已儲存鎖芯行程逾時');
+el('saveStartupBehavior').onclick = () =>
+    action('set_startup_behavior', el('startupBehavior').value,
+        el('startupBehavior').value === '1'
+            ? '已儲存：開機預設執行關閉'
+            : '已儲存：開機預設執行開鎖');
 el('savePowerMode').onclick = () =>
     action('set_power_mode', el('powerMode').value, '已儲存待機模式');
 

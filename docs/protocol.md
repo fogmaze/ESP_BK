@@ -37,13 +37,14 @@
 | set_touch | 如 1_20_10，表示啟用、降幅 20%、亮燈 10 秒。範圍 5–75%、1–60 秒 |
 | set_latch | 如 1_88_103，表示啟用、卡入 88°、退出 103°。兩個角度各為 45–135° |
 | set_travel_timeout | topic 為 500–10000 的整數毫秒，設定 N20 鎖芯行程逾時；預設 2000 ms，保存於 NVS |
+| set_startup_behavior | topic 為 0（開機預設開鎖）或 1（開機預設關閉），設定保存於 NVS；預設為 1 |
 | set_keyless | topic 為 0 或 1，停用或啟用擁有者離開後返回自動開鎖；設定保存於 NVS |
 | set_auto_lock | topic 為 0 或 1，停用或啟用半小時無任何 BLE 連線後自動上鎖；設定保存於 NVS |
 | log_list | topic 為從最新紀錄起算的十進位 offset；每次回傳最多 4 筆及 enabled、count、dropped、write_failed、latest_seq 狀態 |
 | log_enable | topic 為 0 或 1，停用或啟用紀錄，設定保存於 NVS |
 | log_clear | 無 topic，刪除 LittleFS 中全部 log 檔案與待寫入紀錄 |
 
-鎖芯控制及功能設定指令的成功回覆與 `demo_state` 均傳回 `touch_cfg`、`latch_cfg`（上述順序的整數陣列）及 `travel_timeout`（毫秒）。另含 `touch_raw`、`baseline`、`touch_active`、`warning_led`。參數越界回覆 `invalid_config`，PWM 輸出中回覆 `stop_pwm_first`，儲存失敗回覆 `storage_error`，停用卡榫校正時試轉回覆 `latch_disabled`。
+鎖芯控制及功能設定指令的成功回覆與 `demo_state` 均傳回 `touch_cfg`、`latch_cfg`（上述順序的整數陣列）、`travel_timeout`（毫秒）及 `startup_behavior`（0 為開機預設開鎖，1 為開機預設關閉）。另含 `touch_raw`、`baseline`、`touch_active`、`warning_led`。參數越界回覆 `invalid_config`，PWM 輸出中回覆 `stop_pwm_first`，儲存失敗回覆 `storage_error`，停用卡榫校正時試轉回覆 `latch_disabled`。
 
 送出 `{"id":3,"cmd":"demo_servo","topic":"90"}`，角度格式或範圍錯誤回覆 `invalid_angle`。兩端須穩定放開至少 20 ms 且無故障（`check_limits`）。保持期間可直接換角。
 
@@ -70,7 +71,7 @@ GitHub Pages 發布時用提交 SHA 更新入口與各 JavaScript 模組的版�
 
 - 工作室操作時，使用者自行確認車輛停妥，直接按「開鎖」或「關鎖」。兩者都免重複確認；關鎖無須先設定電量。喇叭控制頁選取音檔，電池電量頁校準 D34。網頁遠端操作須使用已綁定擁有者的加密 BLE 連線；本機 D4 仍可離線使用。傳送 demo_state 會刷新 1200 ms 心跳。
 - 測試台須先拆離車輪，確認方向、角度、電源與行程。馬達行程預設啟用。開鎖可直接操作。兩種來源都不需要電池校準或設定保留電壓。預設建置直接提供關鎖，get_info 回報 close_enabled 為 true。N20 行程逾時預設 2000 ms，可設 500–10000 ms；逾時時立即停止驅動並將位置設為未知。端點停機後複查 30 ms，SG90 命令維持 400 ms。這些均為測試值。
-- bench_close 與 bench_unlock 分別直接請求關鎖、開鎖。D4 雙擊在開鎖端提出關鎖請求；尚未確認上鎖而位於閉鎖端或位置未知時提出開鎖請求。已上鎖時 D4 僅控制喇叭：單擊短鳴、長按持續鳴笛、雙擊靜音，不會由 D4 開鎖。所有鎖具請求共用機械互鎖、端點及行程時限。關鎖會分別回報 mechanism_fault、stop_pwm_first、already_locked、mechanism_busy、limit_unstable、stale_limit、at_closed_limit 或 check_limits。兩端穩定放開時，開鎖與關鎖命令都先退出卡榫，再向指定端點尋位。若電池讀值有效且電量不高於可設定低電門檻（預設 20%），或電壓已達選配的保留電壓，會回覆 reserve_required。未校準時略過電量判斷。BLE 動作在斷線或心跳逾時停機，本機動作可離線完成。demo_stop 可停止任一來源的動作。
+- bench_close 與 bench_unlock 分別直接請求關鎖、開鎖。管理頁可選擇開機預設開鎖或關閉（預設關閉），設定保存於 NVS。韌體開機後端點穩定時依設定執行；關閉時已在閉鎖端保留卡榫並進入既有卡入流程，位於開鎖端或兩端放開時先退出卡榫再尋找閉鎖端。逾時、端點矛盾或低電不得自動重試。D4 雙擊在開鎖端提出關鎖請求；尚未確認上鎖而位於閉鎖端或位置未知時提出開鎖請求。已上鎖時 D4 僅控制喇叭：單擊短鳴、長按持續鳴笛、雙擊靜音，不會由 D4 開鎖。所有鎖具請求共用機械互鎖、端點及行程時限。關鎖會分別回報 mechanism_fault、stop_pwm_first、already_locked、mechanism_busy、limit_unstable、stale_limit、at_closed_limit 或 check_limits。兩端穩定放開時，開鎖與關鎖命令都先退出卡榫，再向指定端點尋位。若電池讀值有效且電量不高於可設定低電門檻（預設 20%），或電壓已達選配的保留電壓，會回覆 reserve_required。未校準時略過電量判斷。BLE 動作在斷線或心跳逾時停機，本機動作可離線完成。demo_stop 可停止任一來源的動作。
 - phase 回報 idle、unknown、closed、unlocked、closing、check_closed、engage、locked、release、release_to_close、opening、check_open。unlocked 表示待命時開鎖端已穩定，行程觸發目標端點後經 30 ms 停機等待，按鈕可回彈。closed 表示閉鎖端穩定觸發，卡榫狀態未確認。閉鎖端單獨觸發後，卡榫未執行、正在執行或已完成分別對應 closed、engage、locked；手動觸底由韌體自動執行既有卡入角度，無須再發 bench_close。
 - 端點觸底與放開分開處理。任何時刻確認 D32 或 D23 觸底時更新對應位置，按鈕彈開後狀態保持為 unlocked 或 closed；僅實際端點矛盾、故障或機構動作逾時依既定規則處理。
 - `audio_list` 回傳 LittleFS 音檔清單，以及 `speaker`、`tilt` 目前選用的檔名（不含 `.pcm`）。管理頁將選取的音檔轉成 8 kHz、有號 8 位元單聲道 PCM；檔案大小依 LittleFS 即時可用空間決定，韌體會保留 40 KiB（32 KiB 給 log，另留 8 KiB 餘量）。管理頁來源檔案上限為 2 MB。名稱為 1–20 個小寫英數字或底線，最多保存 16 個檔案。

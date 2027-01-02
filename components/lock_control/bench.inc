@@ -14,6 +14,8 @@ static int64_t deadline;
 static bool left_origin, reached_open;
 static bool boot_pending=true, local_motion;
 static bool startup_release_pending;
+enum startup_behavior { STARTUP_UNLOCK = 0, STARTUP_CLOSE = 1 };
+static enum startup_behavior startup_behavior = STARTUP_CLOSE;
 static int64_t ignored_contact=-1;
 static enum position release_origin=CLOSED;
 static bool keyless_enabled;
@@ -138,7 +140,7 @@ static void tick_core(int64_t now)
     static int64_t reserve_since;
     if (startup_release_pending) {
         startup_release_pending=false;
-        if (!demo.fault && demo.raw!=INVALID) {
+        if (!demo.fault && demo.raw!=INVALID && demo.raw!=CLOSED) {
             local_motion=true;
             phase=STARTUP_RELEASE;
             set_servo_angle(latch_config.second);
@@ -159,11 +161,17 @@ static void tick_core(int64_t now)
     }
     if (boot_pending && now-demo.changed>=DEBOUNCE_MS) {
         boot_pending=false;
-        if (!demo.fault && !demo.pwm && phase==IDLE && latch_config.enabled &&
-            (demo.raw==CLEAR || demo.raw==CLOSED)) {
-            local_motion=true;
-            BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 6);
-            begin_unlock(demo.raw);
+        if (!demo.fault && !demo.pwm && phase==IDLE) {
+            if (startup_behavior == STARTUP_CLOSE) {
+                if (latch_config.enabled && (demo.raw==CLEAR || demo.raw==OPEN)) {
+                    BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 6);
+                    request_close(now,true);
+                }
+            } else if (latch_config.enabled && (demo.raw==CLEAR || demo.raw==CLOSED)) {
+                local_motion=true;
+                BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 6);
+                begin_unlock(demo.raw);
+            }
         }
     }
     if (phase==LOCKED && (demo.raw==CLOSED || demo.raw==CLEAR) && !demo.fault && battery_reserve_low()) {

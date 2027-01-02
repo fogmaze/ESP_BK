@@ -103,6 +103,7 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         !strcmp(r.cmd,"set_battery_threshold") ||
         !strcmp(r.cmd,"set_keyless") ||
         !strcmp(r.cmd,"set_auto_lock") ||
+        !strcmp(r.cmd,"set_startup_behavior") ||
         !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") ||
         !strcmp(r.cmd,"set_travel_timeout") ||
         !strcmp(r.cmd,"demo_servo");

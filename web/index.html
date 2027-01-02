@@ -60,6 +60,16 @@
       <section id="core" hidden>
         <article><h2>鎖芯控制</h2><p>位置未知時可直接選擇開鎖或關鎖；D4 雙擊預設往開鎖端尋位。</p>
         <p id="closeSupport"></p><p id="travel"></p><button id="unlock">開鎖</button> <button id="arm">關鎖</button> <button id="halt">停止</button></article>
+        <article><h3>開機預設行為</h3>
+          <label>開機後
+            <select id="startupBehavior">
+              <option value="0">預設執行開鎖</option>
+              <option value="1">預設執行關閉</option>
+            </select>
+          </label>
+          <button id="saveStartupBehavior">儲存預設行為</button>
+          <p>設定保存於裝置，重新啟動後套用；端點矛盾、低電或機構故障時仍不得執行。</p>
+        </article>
         <article><h3>鎖芯行程逾時</h3>
           <label>逾時（500–10000 ms）<input id="travelTimeout" type="number" min="500" max="10000" step="1" required></label>
           <button id="saveTravelTimeout">儲存行程逾時</button>

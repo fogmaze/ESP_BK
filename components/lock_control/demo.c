@@ -226,6 +226,7 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     bool touch = !strcmp(cmd, "set_touch");
     bool keyless = !strcmp(cmd, "set_keyless");
     bool auto_lock = !strcmp(cmd, "set_auto_lock");
+    bool startup_behavior_setting = !strcmp(cmd, "set_startup_behavior");
     int64_t now=esp_timer_get_time()/1000;
     if (moving() && !local_motion && now>=demo.heartbeat) halt_core("session_expired");
     if (!strcmp(cmd,"demo_stop")) boot_pending=false;
@@ -346,6 +347,20 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
                     ? esp_timer_get_time() / 1000 : 0;
             }
         }
+    } else if (startup_behavior_setting) {
+        if (strcmp(topic, "0") && strcmp(topic, "1")) err = "invalid_config";
+        else if (moving() || demo.pwm) err = "mechanism_busy";
+        else {
+            enum startup_behavior next = topic[0] == '1'
+                ? STARTUP_CLOSE : STARTUP_UNLOCK;
+            xSemaphoreGive(mux);
+            esp_err_t result = nvs_set_u8(settings, "startup_behavior",
+                                          (uint8_t)next);
+            if (result == ESP_OK) result = nvs_commit(settings);
+            xSemaphoreTake(mux, portMAX_DELAY);
+            if (result != ESP_OK) err = "storage_error";
+            else startup_behavior = next;
+        }
     } else if (!strcmp(cmd, "demo_servo") && !latch_config.enabled) err = "latch_disabled";
     else
         err = remote(&demo, cmd, topic, esp_timer_get_time()/1000);
@@ -369,6 +384,7 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
         "\"phase\":\"%s\",\"adc\":%d,\"mv\":%d,\"pct\":%d,\"battery_threshold\":%d,\"power_mode\":%d,\"power_policy_active\":%s,\"volume\":%d,\"tilt_volume\":%d,"
         "\"keyless_enabled\":%s,\"keyless_state\":\"%s\","
         "\"auto_lock_enabled\":%s,"
+        "\"startup_behavior\":%u,"
         "\"travel_timeout\":%lu,\"touch_cfg\":[%u,%u,%u],\"latch_cfg\":[%u,%u,%u],\"baseline\":%.0f,\"touch_active\":%s,\"warning_led\":%s,"
         "\"touch_raw\":%s,\"angle\":%d,\"pwm\":%s,\"limit_open\":%s,\"limit_closed\":%s,\"tilt\":%s,\"fault\":\"%s\"}",
         state_name,battery_raw(),battery_mv(),battery_percent(),battery_threshold_percent(),
@@ -379,6 +395,7 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
         keyless_stage == KEYLESS_DISABLED ? "disabled" :
             keyless_stage == KEYLESS_ARMED ? "armed" : "wait_leave",
         auto_lock_enabled ? "true" : "false",
+        (unsigned)startup_behavior,
         (unsigned long)travel_timeout_ms,
         touch_config.enabled, touch_config.first, touch_config.second,
         latch_config.enabled, latch_config.first, latch_config.second,
@@ -514,6 +531,13 @@ void demo_start(void)
     esp_err_t auto_lock_result = nvs_get_u8(settings, "auto_lock", &saved_auto_lock);
     if (auto_lock_result != ESP_ERR_NVS_NOT_FOUND) ESP_ERROR_CHECK(auto_lock_result);
     auto_lock_enabled = saved_auto_lock != 0;
+    uint8_t saved_startup_behavior = STARTUP_CLOSE;
+    esp_err_t startup_behavior_result = nvs_get_u8(settings, "startup_behavior",
+                                                    &saved_startup_behavior);
+    if (startup_behavior_result != ESP_ERR_NVS_NOT_FOUND)
+        ESP_ERROR_CHECK(startup_behavior_result);
+    startup_behavior = saved_startup_behavior == STARTUP_UNLOCK
+        ? STARTUP_UNLOCK : STARTUP_CLOSE;
     ble_connected = false;
     ble_disconnected_since = esp_timer_get_time() / 1000;
     startup_release_pending = true;
