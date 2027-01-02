@@ -1,18 +1,79 @@
 const uuid = n => `6e40000${n}-b5a3-f393-e0a9-e50e24dcca9e`;
 export const SERVICE = uuid(1), RX = uuid(2), TX = uuid(3);
+export const OWNER_SERVICE = '6e400101-b5a3-f393-e0a9-e50e24dcca9e';
+const OWNER_STATUS = '6e400102-b5a3-f393-e0a9-e50e24dcca9e';
+const OWNER_ACTION = '6e400103-b5a3-f393-e0a9-e50e24dcca9e';
+const DEVICE_NAME = 'BK_ESP';
 
 export class BluetoothLink {
     async open(onBytes, onDisconnect) {
         if (!window.isSecureContext || !navigator.bluetooth) {
             throw Error('請在支援 Web Bluetooth 的瀏覽器使用 HTTPS 或 localhost。');
         }
-        const device = await navigator.bluetooth.requestDevice({
-            filters: [{ namePrefix: 'BK_ESP', services: [SERVICE] }]
-        });
+        const bluetooth = navigator.bluetooth;
+        const device = await this.selectDevice(bluetooth);
         this.device = device;
+        this.onBytes = onBytes;
         this.lost = onDisconnect;
         device.addEventListener('gattserverdisconnected', this.lost);
         const server = await device.gatt.connect();
+        const ownerService = await server.getPrimaryService(OWNER_SERVICE);
+        this.ownerStatusCharacteristic = await ownerService.getCharacteristic(OWNER_STATUS);
+        this.ownerActionCharacteristic = await ownerService.getCharacteristic(OWNER_ACTION);
+        this.ownerStatus = await this.readOwnerStatus();
+        if (this.ownerStatus.bound) {
+            if (!this.ownerStatus.owner) throw Error('此手機不是已綁定的擁有者');
+            this.ownerStatus = await this.waitForOwner(true);
+            await this.enableProtocol(onBytes);
+        }
+        return device.name;
+    }
+
+    async selectDevice(bluetooth) {
+        if (typeof bluetooth.getDevices === 'function') {
+            const permitted = (await bluetooth.getDevices())
+                .filter(device => device.name === DEVICE_NAME);
+            if (permitted.length === 1) {
+                this.selectionMethod = 'getDevices';
+                return permitted[0];
+            }
+        }
+        this.selectionMethod = 'requestDevice';
+        return bluetooth.requestDevice({
+            filters: [{ services: [SERVICE] }],
+            optionalServices: [SERVICE, OWNER_SERVICE]
+        });
+    }
+
+    async readOwnerStatus() {
+        const value = await this.ownerStatusCharacteristic.readValue();
+        if (value.byteLength < 4) throw Error('裝置回傳的綁定狀態格式錯誤');
+        return {
+            bound: !!value.getUint8(0),
+            owner: !!value.getUint8(1),
+            encrypted: !!value.getUint8(2),
+            pairing: !!value.getUint8(3)
+        };
+    }
+
+    async waitForOwner(expectBound) {
+        const deadline = Date.now() + 30000;
+        let last = this.ownerStatus;
+        while (Date.now() < deadline) {
+            if (this.closed) throw Error('連線已中斷');
+            last = await this.readOwnerStatus();
+            if (last.bound === expectBound && (!expectBound || (last.owner && last.encrypted)))
+                return last;
+            await new Promise(resolve => setTimeout(resolve, 300));
+        }
+        throw Error(expectBound ? '配對逾時，尚未完成綁定' : '取消綁定逾時');
+    }
+
+    async enableProtocol(onBytes) {
+        if (this.authorized) return;
+        const server = this.device.gatt.connected
+            ? this.device.gatt
+            : await this.device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE);
         this.rx = await service.getCharacteristic(RX);
         this.tx = await service.getCharacteristic(TX);
@@ -22,7 +83,21 @@ export class BluetoothLink {
         };
         this.tx.addEventListener('characteristicvaluechanged', this.changed);
         await this.tx.startNotifications();
-        return device.name;
+        this.authorized = true;
+    }
+
+    async bindOwner(onBytes) {
+        if (this.ownerStatus.bound) throw Error('此裝置已綁定');
+        await this.ownerActionCharacteristic.writeValueWithResponse(Uint8Array.of(1));
+        this.ownerStatus = await this.waitForOwner(true);
+        await this.enableProtocol(onBytes || this.onBytes);
+        return this.ownerStatus;
+    }
+
+    async unbindOwner() {
+        if (!this.ownerStatus.bound || !this.ownerStatus.owner || !this.ownerStatus.encrypted)
+            throw Error('只有已配對的擁有者可以取消綁定');
+        await this.ownerActionCharacteristic.writeValueWithResponse(Uint8Array.of(2));
     }
 
     async write(bytes) {
@@ -35,6 +110,7 @@ export class BluetoothLink {
 
     close() {
         this.closed = true;
+        this.authorized = false;
         this.tx?.removeEventListener('characteristicvaluechanged', this.changed);
         this.device?.removeEventListener('gattserverdisconnected', this.lost);
         this.device?.gatt.disconnect();

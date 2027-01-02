@@ -1,10 +1,13 @@
 #include "accessories.h"
+#include <stdint.h>
 #ifdef ESP_PLATFORM
 #include "event_log.h"
 #define BK_LOG_RECORD(...) accessories_log_event(__VA_ARGS__)
 #else
 #define BK_LOG_RECORD(...) ((void)0)
 #endif
+enum { TRAVEL_TIMEOUT_MIN_MS=500, TRAVEL_TIMEOUT_MAX_MS=10000 };
+static uint32_t travel_timeout_ms=2000;
 enum phase { IDLE, CLOSING, CHECK_CLOSED, ENGAGE, LOCKED, RELEASE, OPENING, CHECK_OPEN, RELEASE_TO_CLOSE, STARTUP_RELEASE };
 static enum phase phase;
 static int64_t deadline;
@@ -13,6 +16,31 @@ static bool boot_pending=true, local_motion;
 static bool startup_release_pending;
 static int64_t ignored_contact=-1;
 static enum position release_origin=CLOSED;
+static bool keyless_enabled;
+static bool owner_present;
+static bool owner_seen;
+static int64_t owner_absent_since;
+static enum { KEYLESS_DISABLED, KEYLESS_WAIT_LEAVE, KEYLESS_ARMED } keyless_stage;
+enum { OWNER_ABSENT_CONFIRM_MS = 10000 };
+enum { AUTO_LOCK_DISCONNECT_CONFIRM_MS = 30 * 60 * 1000 };
+static bool auto_lock_enabled;
+static bool ble_connected;
+static int64_t ble_disconnected_since;
+
+static bool parse_travel_timeout(const char *text, uint32_t *value)
+{
+    uint32_t parsed=0;
+    if (!text || !*text) return false;
+    for (; *text; text++) {
+        if (*text<'0' || *text>'9') return false;
+        uint32_t digit=(uint32_t)(*text-'0');
+        if (parsed>(UINT32_MAX-digit)/10) return false;
+        parsed=parsed*10+digit;
+    }
+    if (parsed<TRAVEL_TIMEOUT_MIN_MS || parsed>TRAVEL_TIMEOUT_MAX_MS) return false;
+    *value=parsed;
+    return true;
+}
 
 static void set_servo_angle(int angle)
 {
@@ -43,7 +71,7 @@ static void start_travel(enum phase next, int64_t now)
     reached_open=false;
     phase=next;
     left_origin=false;
-    deadline=now+2000;
+    deadline=now+travel_timeout_ms;
 }
 static bool moving(void) { return startup_release_pending || (phase!=IDLE && phase!=LOCKED); }
 
@@ -153,6 +181,31 @@ static void tick_core(int64_t now)
         halt_core("session_expired");
         return;
     }
+    if (phase==LOCKED && demo.raw!=CLOSED && demo.raw!=CLEAR) { halt_core("unexpected_limit"); return; }
+    if (phase==LOCKED && keyless_enabled) {
+        if (owner_present) {
+            owner_absent_since=0;
+            if (keyless_stage==KEYLESS_ARMED && !demo.fault &&
+                (demo.raw==CLOSED || demo.raw==CLEAR)) {
+                keyless_stage=KEYLESS_WAIT_LEAVE;
+                local_motion=true;
+                BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 8);
+                begin_unlock(demo.raw);
+                return;
+            }
+        } else if (keyless_stage==KEYLESS_WAIT_LEAVE && owner_seen) {
+            if (!owner_absent_since) owner_absent_since=now;
+            if (now-owner_absent_since>=OWNER_ABSENT_CONFIRM_MS)
+                keyless_stage=KEYLESS_ARMED;
+        }
+    }
+    if (auto_lock_enabled && !ble_connected && phase==IDLE && !demo.fault && !demo.pwm &&
+        ble_disconnected_since && now-ble_disconnected_since>=AUTO_LOCK_DISCONNECT_CONFIRM_MS) {
+        const char *auto_lock_error=request_close(now,true);
+        if (!auto_lock_error || strcmp(auto_lock_error,"already_locked")==0 ||
+            strcmp(auto_lock_error,"at_closed_limit")==0)
+            ble_disconnected_since=now;
+    }
     if (phase==IDLE && latch_config.enabled && !demo.fault && !demo.pwm &&
         demo.position==CLOSED && (demo.raw==CLOSED || demo.raw==CLEAR) &&
         now-demo.changed>=DEBOUNCE_MS) {
@@ -162,7 +215,6 @@ static void tick_core(int64_t now)
         local_motion=true;
         return;
     }
-    if (phase==LOCKED && demo.raw!=CLOSED && demo.raw!=CLEAR) { halt_core("unexpected_limit"); return; }
     if (!moving()) return;
     bool closing=phase==CLOSING;
     if (closing || phase==OPENING) {
@@ -188,7 +240,15 @@ static void tick_core(int64_t now)
     if (now<deadline) return;
     switch (phase) {
     case CHECK_CLOSED: set_servo_angle(latch_config.first); phase=ENGAGE; deadline=now+400; break;
-    case ENGAGE: set_servo_angle(0); phase=LOCKED; local_motion=false; break;
+    case ENGAGE:
+        set_servo_angle(0);
+        phase=LOCKED;
+        local_motion=false;
+        keyless_stage = !keyless_enabled ? KEYLESS_DISABLED :
+            (owner_seen && !owner_present && owner_absent_since &&
+             now-owner_absent_since>=OWNER_ABSENT_CONFIRM_MS ? KEYLESS_ARMED : KEYLESS_WAIT_LEAVE);
+        if (owner_seen && !owner_present && !owner_absent_since) owner_absent_since=now;
+        break;
     case RELEASE_TO_CLOSE:
     case RELEASE:
         if (deadline==0) {

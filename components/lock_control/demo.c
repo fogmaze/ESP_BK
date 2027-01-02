@@ -134,6 +134,62 @@ static demo_t demo = { .raw=UNKNOWN, .position=UNKNOWN };
 
 #include "bench.inc"
 
+void demo_set_ble_connection(bool connected)
+{
+#ifdef ESP_PLATFORM
+    if (!mux) return;
+    xSemaphoreTake(mux, portMAX_DELAY);
+#endif
+    int64_t now = 0;
+#ifdef ESP_PLATFORM
+    now = esp_timer_get_time() / 1000;
+#else
+    now = ble_disconnected_since ? ble_disconnected_since : 0;
+#endif
+    ble_connected = connected;
+    if (connected) {
+        ble_disconnected_since = 0;
+    } else if (!ble_disconnected_since) {
+        ble_disconnected_since = now;
+    }
+#ifdef ESP_PLATFORM
+    xSemaphoreGive(mux);
+#endif
+}
+
+void demo_set_owner_presence(bool present)
+{
+    if (!mux) return;
+    xSemaphoreTake(mux, portMAX_DELAY);
+    owner_present = present;
+    if (present) {
+        owner_seen = true;
+        owner_absent_since = 0;
+    } else if (owner_seen && !owner_absent_since) {
+        owner_absent_since = esp_timer_get_time() / 1000;
+    }
+    xSemaphoreGive(mux);
+}
+
+esp_err_t demo_clear_keyless_on_unbind(void)
+{
+    xSemaphoreTake(mux, portMAX_DELAY);
+    esp_err_t err = nvs_set_u8(settings, "keyless", 0);
+    if (err == ESP_OK) err = nvs_commit(settings);
+    if (err == ESP_OK) {
+        keyless_enabled = false;
+        keyless_stage = KEYLESS_DISABLED;
+        owner_absent_since = 0;
+    }
+    xSemaphoreGive(mux);
+    return err;
+}
+
+bool demo_owner_clear_button_pressed(void)
+{
+    return gpio_get_level(BK_OWNER_CLEAR_BUTTON) == 0;
+}
+
 void demo_disconnect(void)
 {
     xSemaphoreTake(mux, portMAX_DELAY);
@@ -151,6 +207,8 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     const char *err = NULL;
     bool accessory_response = false;
     bool touch = !strcmp(cmd, "set_touch");
+    bool keyless = !strcmp(cmd, "set_keyless");
+    bool auto_lock = !strcmp(cmd, "set_auto_lock");
     int64_t now=esp_timer_get_time()/1000;
     if (moving() && !local_motion && now>=demo.heartbeat) halt_core("session_expired");
     if (!strcmp(cmd,"demo_stop")) boot_pending=false;
@@ -220,6 +278,57 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
                 touch_state = (touch_state_t){0};
             } else latch_config = next;
         }
+    } else if (!strcmp(cmd, "set_travel_timeout")) {
+        uint32_t next;
+        if (!parse_travel_timeout(topic, &next)) err = "invalid_config";
+        else if (demo.pwm) err = "stop_pwm_first";
+        else {
+            xSemaphoreGive(mux);
+            esp_err_t result = nvs_set_u32(settings, "travel_timeout", next);
+            if (result == ESP_OK) result = nvs_commit(settings);
+            xSemaphoreTake(mux, portMAX_DELAY);
+            if (result != ESP_OK) err = "storage_error";
+            else travel_timeout_ms = next;
+        }
+    } else if (keyless) {
+        if (strcmp(topic, "0") && strcmp(topic, "1")) err = "invalid_config";
+        else if (moving() || demo.pwm) err = "mechanism_busy";
+        else {
+            bool enabled = topic[0] == '1';
+            xSemaphoreGive(mux);
+            esp_err_t result = nvs_set_u8(settings, "keyless", enabled ? 1 : 0);
+            if (result == ESP_OK) result = nvs_commit(settings);
+            xSemaphoreTake(mux, portMAX_DELAY);
+            if (result != ESP_OK) err = "storage_error";
+            else {
+                int64_t update_now = esp_timer_get_time() / 1000;
+                bool absent_long_enough = owner_absent_since &&
+                    update_now - owner_absent_since >= OWNER_ABSENT_CONFIRM_MS;
+                keyless_enabled = enabled;
+                keyless_stage = !enabled ? KEYLESS_DISABLED :
+                    (phase == LOCKED && owner_seen && !owner_present && absent_long_enough
+                        ? KEYLESS_ARMED : KEYLESS_WAIT_LEAVE);
+                if (!enabled || owner_present) owner_absent_since = 0;
+                else if (phase == LOCKED && owner_seen && !absent_long_enough)
+                    owner_absent_since = update_now;
+            }
+        }
+    } else if (auto_lock) {
+        if (strcmp(topic, "0") && strcmp(topic, "1")) err = "invalid_config";
+        else if (moving() || demo.pwm) err = "mechanism_busy";
+        else {
+            bool enabled = topic[0] == '1';
+            xSemaphoreGive(mux);
+            esp_err_t result = nvs_set_u8(settings, "auto_lock", enabled ? 1 : 0);
+            if (result == ESP_OK) result = nvs_commit(settings);
+            xSemaphoreTake(mux, portMAX_DELAY);
+            if (result != ESP_OK) err = "storage_error";
+            else {
+                auto_lock_enabled = enabled;
+                ble_disconnected_since = enabled && !ble_connected
+                    ? esp_timer_get_time() / 1000 : 0;
+            }
+        }
     } else if (!strcmp(cmd, "demo_servo") && !latch_config.enabled) err = "latch_disabled";
     else
         err = remote(&demo, cmd, topic, esp_timer_get_time()/1000);
@@ -241,10 +350,17 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     snprintf(data, capacity,
         "{"
         "\"phase\":\"%s\",\"adc\":%d,\"mv\":%d,\"pct\":%d,\"battery_threshold\":%d,\"eco\":%d,\"volume\":%d,\"tilt_volume\":%d,"
-        "\"touch_cfg\":[%u,%u,%u],\"latch_cfg\":[%u,%u,%u],\"baseline\":%.0f,\"touch_active\":%s,\"warning_led\":%s,"
+        "\"keyless_enabled\":%s,\"keyless_state\":\"%s\","
+        "\"auto_lock_enabled\":%s,"
+        "\"travel_timeout\":%lu,\"touch_cfg\":[%u,%u,%u],\"latch_cfg\":[%u,%u,%u],\"baseline\":%.0f,\"touch_active\":%s,\"warning_led\":%s,"
         "\"touch_raw\":%s,\"angle\":%d,\"pwm\":%s,\"limit_open\":%s,\"limit_closed\":%s,\"tilt\":%s,\"fault\":\"%s\"}",
         state_name,battery_raw(),battery_mv(),battery_percent(),battery_threshold_percent(),
         economy_enabled(),audio_volume(),audio_tilt_volume(),
+        keyless_enabled ? "true" : "false",
+        keyless_stage == KEYLESS_DISABLED ? "disabled" :
+            keyless_stage == KEYLESS_ARMED ? "armed" : "wait_leave",
+        auto_lock_enabled ? "true" : "false",
+        (unsigned long)travel_timeout_ms,
         touch_config.enabled, touch_config.first, touch_config.second,
         latch_config.enabled, latch_config.first, latch_config.second,
         reading.baseline, reading.active ? "true":"false",
@@ -321,13 +437,34 @@ void demo_start(void)
     mux = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(mux ? ESP_OK : ESP_ERR_NO_MEM);
     lock_control_init();
-    gpio_config_t inputs={.pin_bit_mask=(1ULL<<4)|(1ULL<<33),.mode=GPIO_MODE_INPUT,.pull_up_en=GPIO_PULLUP_ENABLE};
+    gpio_config_t inputs={
+        .pin_bit_mask=(1ULL<<4)|(1ULL<<33)|(1ULL<<BK_OWNER_CLEAR_BUTTON),
+        .mode=GPIO_MODE_INPUT,
+        .pull_up_en=GPIO_PULLUP_ENABLE
+    };
     ESP_ERROR_CHECK(gpio_config(&inputs));
     accessories_start();
     touch_ready = start_touch() == ESP_OK;
     ESP_ERROR_CHECK(nvs_open("feature_debug", NVS_READWRITE, &settings));
     load_config("touch", true, &touch_config);
     load_config("latch", false, &latch_config);
+    uint32_t saved_travel_timeout;
+    esp_err_t travel_timeout_result = nvs_get_u32(settings, "travel_timeout", &saved_travel_timeout);
+    if (travel_timeout_result != ESP_ERR_NVS_NOT_FOUND) ESP_ERROR_CHECK(travel_timeout_result);
+    if (travel_timeout_result == ESP_OK && saved_travel_timeout >= TRAVEL_TIMEOUT_MIN_MS &&
+        saved_travel_timeout <= TRAVEL_TIMEOUT_MAX_MS)
+        travel_timeout_ms = saved_travel_timeout;
+    uint8_t saved_keyless = 0;
+    esp_err_t keyless_result = nvs_get_u8(settings, "keyless", &saved_keyless);
+    if (keyless_result != ESP_ERR_NVS_NOT_FOUND) ESP_ERROR_CHECK(keyless_result);
+    keyless_enabled = saved_keyless != 0;
+    keyless_stage = keyless_enabled ? KEYLESS_WAIT_LEAVE : KEYLESS_DISABLED;
+    uint8_t saved_auto_lock = 0;
+    esp_err_t auto_lock_result = nvs_get_u8(settings, "auto_lock", &saved_auto_lock);
+    if (auto_lock_result != ESP_ERR_NVS_NOT_FOUND) ESP_ERROR_CHECK(auto_lock_result);
+    auto_lock_enabled = saved_auto_lock != 0;
+    ble_connected = false;
+    ble_disconnected_since = esp_timer_get_time() / 1000;
     startup_release_pending = true;
     local_motion = true;
     puts("SG90 BLE BENCH ONLY. Isolate wheel and disconnect N20.");

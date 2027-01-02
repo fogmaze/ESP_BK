@@ -101,7 +101,10 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         !strcmp(r.cmd,"set_volume") || !strcmp(r.cmd,"set_tilt_volume") ||
         !strcmp(r.cmd,"set_economy") || !strcmp(r.cmd,"set_battery") ||
         !strcmp(r.cmd,"set_battery_threshold") ||
+        !strcmp(r.cmd,"set_keyless") ||
+        !strcmp(r.cmd,"set_auto_lock") ||
         !strcmp(r.cmd,"set_touch") || !strcmp(r.cmd,"set_latch") ||
+        !strcmp(r.cmd,"set_travel_timeout") ||
         !strcmp(r.cmd,"demo_servo");
     if (*r.topic && !parameter) {
         bk_error(emit, r.id, "invalid_topic");
@@ -109,8 +112,9 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"pong\":true}}", r.id);
     } else if (!strcmp(r.cmd,"get_info")) {
         bk_send(emit, "{\"id\":%" PRIu32 ",\"ok\":true,\"data\":{\"firmware_version\":\"feature-debug-1\","
-                "\"close_enabled\":true,\"ble\":{\"security_mode\":\"bench\",\"connected\":true,\"encrypted\":%s,"
-                "\"authenticated\":false,\"bonded\":false}}}", r.id, s->encrypted ? "true" : "false");
+                "\"close_enabled\":true,\"ble\":{\"security_mode\":\"owner\",\"connected\":true,\"encrypted\":%s,"
+                "\"authenticated\":false,\"bonded\":%s}}}", r.id, s->encrypted ? "true" : "false",
+                s->bonded ? "true" : "false");
     } else if (parameter || !strcmp(r.cmd,"log_clear") || !strcmp(r.cmd,"bench_close") ||
                !strcmp(r.cmd,"bench_unlock") || !strcmp(r.cmd,"demo_state") ||
                !strcmp(r.cmd,"demo_stop") || !strcmp(r.cmd,"restart")) {

@@ -1,4 +1,4 @@
-import {BluetoothLink} from './ble.js';
+import {BluetoothLink} from './ble.js?v=connection-source1';
 import {Client} from './protocol.js?v=lock-diagnostics1';
 import {fetchLogWindow} from './log_reader.js';
 
@@ -33,8 +33,14 @@ function display(next) {
     show('batteryReading', next && `ADC ${next.adc ?? '—'} ／ ${next.mv || '—'} mV ／ ${next.pct >= 0 ? next.pct + '%' : '待校準'} ／ ${next.eco ? '省電' : '一般'}取樣`);
     if (next?.battery_threshold !== previous?.battery_threshold)
         el('batteryThreshold').value = next?.battery_threshold ?? '';
+    if (next?.travel_timeout !== previous?.travel_timeout)
+        el('travelTimeout').value = next?.travel_timeout ?? '';
     if (next?.volume !== previous?.volume) el('volume').value = next?.volume ?? '';
     if (next?.tilt_volume !== previous?.tilt_volume) el('tiltVolume').value = next?.tilt_volume ?? '';
+    if (next?.keyless_enabled !== previous?.keyless_enabled)
+        el('autoUnlock').checked = !!next?.keyless_enabled;
+    if (next?.auto_lock_enabled !== previous?.auto_lock_enabled)
+        el('autoLock').checked = !!next?.auto_lock_enabled;
     show('mechanism', mechanismStatus(next));
     for (const [key, toggle, a, b] of configurations) {
         const values = next?.[key + '_cfg'];
@@ -55,6 +61,11 @@ function display(next) {
     show('openLimit', next && (next.limit_open ? '觸發' : '放開'));
     show('closedLimit', next && (next.limit_closed ? '觸發' : '放開'));
     show('fault', next?.fault ? (faultLabels[next.fault] || next.fault) + '，請斷電排除故障後重啟。' : '');
+    show('keylessStatus', !next ? '等待裝置回報' :
+        ({disabled:'已停用',wait_leave:'等待擁有者離開',armed:'已確認離開，等待返回'})[next.keyless_state] ||
+        '狀態未回報');
+    show('autoLockStatus', !next ? '等待裝置回報' :
+        next.auto_lock_enabled ? '已啟用，將依連續無 BLE 連線時間計時' : '已停用');
     controls();
 }
 
@@ -63,8 +74,13 @@ function controls() {
     for (const [key] of configurations) el(key + 'Form').elements[0].disabled = busy || state.pwm;
     for (const id of ['arm','unlock','upload','refreshFiles','saveHorn','saveTilt','testHorn','testTilt',
         'hornFile','tiltFile','gain','saveTiltVolume','calibrate','saveBatteryThreshold','economy',
-        'logEnabled','logPageSize','saveLogSetting','refreshLogs','clearLogs','newerLogs','olderLogs'])
+        'logEnabled','logPageSize','saveLogSetting','refreshLogs','clearLogs','newerLogs','olderLogs',
+        'autoUnlock','autoLock','travelTimeout','saveTravelTimeout'])
         el(id).disabled = busy || state.pwm;
+    el('bindOwner').disabled = !client || !!client.link.ownerStatus?.bound || !!pending;
+    el('unbindOwner').disabled = !client || !client.link.ownerStatus?.owner || !!pending;
+    el('autoUnlock').disabled = busy || !!state?.pwm || !client?.link.authorized;
+    el('autoLock').disabled = busy || !!state?.pwm || !client?.link.authorized;
     el('newerLogs').disabled = busy || state.pwm || logOffset === 0;
     el('olderLogs').disabled = busy || state.pwm ||
         !logSnapshot || logOffset + logSnapshot.entries.length >= logSnapshot.count;
@@ -95,6 +111,8 @@ function reset(reason) {
     el('hornFile').replaceChildren();
     el('tiltFile').replaceChildren();
     el('eventLogs').replaceChildren();
+    el('autoUnlock').checked = false;
+    el('autoLock').checked = false;
     el('logEnabled').checked = false;
     logOffset = 0;
     logSnapshot = null;
@@ -106,6 +124,7 @@ function reset(reason) {
     el('connect').disabled = false;
     el('restart').disabled = true;
     for (const key of ['name','version','security']) show(key, null);
+    show('ownerStatus', '尚未連線');
     show('message', reason);
     display(null);
 }
@@ -121,6 +140,12 @@ async function poll(link) {
     } catch (err) { link.close(err.message); }
 }
 
+function connectionSource(link) {
+    return link.link.selectionMethod === 'getDevices'
+        ? 'getDevices 已授權設備'
+        : 'requestDevice 掃描選取';
+}
+
 el('connect').onclick = async () => {
     if (client) return client.close();
     const link = new Client(new BluetoothLink(), reason => {
@@ -133,12 +158,23 @@ el('connect').onclick = async () => {
     try {
         await link.connect();
         if (client !== link) return;
-        if (link.info?.firmware_version !== 'feature-debug-1' || link.info.ble?.security_mode !== 'bench')
+        show('ownerStatus', link.link.ownerStatus.bound
+            ? '已綁定此擁有者設備'
+            : '尚未綁定；請按「綁定此設備」並完成系統配對');
+        if (!link.link.authorized) {
+            show('name', link.name);
+            show('connection', `已連線，尚未綁定（${connectionSource(link)}）`);
+            show('connect', '中斷連線');
+            el('connect').disabled = false;
+            controls();
+            return;
+        }
+        if (link.info?.firmware_version !== 'feature-debug-1' || link.info.ble?.security_mode !== 'owner')
             throw Error('此頁需要 feature-debug-1，目前裝置版本為 ' + (link.info?.firmware_version ?? '未知'));
         show('name', link.name);
         show('version', link.info.firmware_version);
-        show('security', link.info.ble.encrypted ? '已加密' : '未加密');
-        show('connection', '已連線');
+        show('security', link.info.ble.encrypted && link.info.ble.bonded ? '擁有者已配對並加密' : '未完成擁有者配對');
+        show('connection', `已連線（${connectionSource(link)}）`);
         show('connect', '中斷連線');
         el('connect').disabled = false;
         poll(link);
@@ -147,7 +183,7 @@ el('connect').onclick = async () => {
 
 async function action(cmd, topic, feedback) {
     const link = client;
-    if (!state || (pending && cmd !== 'demo_stop')) return;
+    if (!state || !link?.link.authorized || (pending && cmd !== 'demo_stop')) return false;
     const request = {cmd, topic};
     pending = request;
     if (cmd === 'demo_servo' || cmd === 'demo_stop') tested = null;
@@ -159,8 +195,10 @@ async function action(cmd, topic, feedback) {
         if (cmd === 'demo_servo' && reply.data.pwm) tested = reply.data.angle;
         display(reply.data);
         show('message', feedback);
+        return true;
     } catch (err) {
         if (client === link && pending === request) show('message', err.message);
+        return false;
     } finally {
         if (pending === request) { pending = null; controls(); }
     }
@@ -173,6 +211,60 @@ for (const [key, toggle, first, second] of configurations) {
         action('set_' + key, topic, '設定已儲存至裝置');
     };
 }
+
+el('bindOwner').onclick = async () => {
+    const link = client;
+    if (!link || pending || link.link.ownerStatus?.bound) return;
+    const job = {};
+    pending = job;
+    controls();
+    show('message', '請在作業系統配對提示中確認此設備…');
+    try {
+        await link.link.bindOwner();
+        if (client !== link || pending !== job) return;
+        link.info = (await link.request({cmd:'get_info'})).data;
+        show('ownerStatus', '此設備已綁定為擁有者');
+        show('security', link.info.ble.encrypted && link.info.ble.bonded ? '擁有者已配對並加密' : '未完成擁有者配對');
+        display((await link.request({cmd:'demo_state'})).data);
+        poll(link);
+        show('message', '綁定完成');
+    } catch (error) {
+        if (client === link) show('message', error.message);
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+};
+
+el('unbindOwner').onclick = async () => {
+    const link = client;
+    if (!link || pending || !link.link.ownerStatus?.owner) return;
+    if (!confirm('取消此設備的擁有者綁定？自動開鎖也會停用。')) return;
+    const job = {};
+    pending = job;
+    controls();
+    try {
+        await link.link.unbindOwner();
+        show('message', '已取消綁定並中斷連線。若要重新綁定此手機，請先在手機藍牙設定中移除 BK_ESP，再重新連線配對。');
+        setTimeout(() => { if (client === link) link.close('擁有者綁定已取消'); }, 250);
+    } catch (error) {
+        if (client === link) show('message', error.message);
+    } finally {
+        if (pending === job) { pending = null; controls(); }
+    }
+};
+
+el('autoUnlock').onchange = async () => {
+    const enabled = el('autoUnlock').checked;
+    if (!await action('set_keyless', enabled ? '1' : '0',
+        enabled ? '已啟用離開後返回自動開鎖' : '已停用自動開鎖'))
+        el('autoUnlock').checked = !enabled;
+};
+el('autoLock').onchange = async () => {
+    const enabled = el('autoLock').checked;
+    if (!await action('set_auto_lock', enabled ? '1' : '0',
+        enabled ? '已啟用 30 分鐘無 BLE 連線自動上鎖' : '已停用無連線自動上鎖'))
+        el('autoLock').checked = !enabled;
+};
 for (const button of document.querySelectorAll('[data-page]')) {
     button.onclick = () => {
         for (const option of document.querySelectorAll('[data-page]')) {
@@ -217,6 +309,8 @@ el('saveTiltVolume').onclick = () => el('tiltVolume').reportValidity() &&
 el('calibrate').onclick = () => action('set_battery', ['reference','empty','full'].map(id => el(id).value).join('_'), '已儲存校準');
 el('saveBatteryThreshold').onclick = () => el('batteryThreshold').reportValidity() &&
     action('set_battery_threshold', el('batteryThreshold').value, '已儲存低電門檻');
+el('saveTravelTimeout').onclick = () => el('travelTimeout').reportValidity() &&
+    action('set_travel_timeout', el('travelTimeout').value, '已儲存鎖芯行程逾時');
 el('economy').onclick = () => action('set_economy', state.eco ? '0' : '1', '已更新取樣模式');
 
 function renderAudioFiles(catalog) {

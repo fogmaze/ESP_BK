@@ -2,6 +2,56 @@
 
 [目前狀態](status.md) · [開發指南](../AGENTS.md)
 
+## 2027-01-02｜無 BLE 連線 30 分鐘自動上鎖選項
+
+- 在藍芽管理頁新增獨立的固定 30 分鐘無連線上鎖選項，透過 `set_auto_lock` 保存於 NVS，並由 `demo_state.auto_lock_enabled` 回報。
+- 計時依所有 BLE 連線的連續中斷狀態；連線恢復或裝置重啟重新開始，連線中斷本身不觸發鎖具動作。
+- 主機模擬新增連續無連線 30 分鐘後在開鎖待命狀態提出上鎖，以及重連後重新計時案例。
+
+## 2027-01-02｜HID 與網頁並行 BLE 連線
+
+- HID 與 NUS 是同一 GATT 伺服器的不同服務，可共用一條實體 BLE 連線；但手機作業系統與瀏覽器是否共享該連線取決於平台。網頁原本每次都呼叫掃描式 `requestDevice()`；HID 連線期間 ESP 停止廣播時，選擇器就找不到它。
+- 管理頁改為先用 `getDevices()` 重用此來源唯一已授權的 `BK_ESP`，否則再掃描。韌體仍保留最多兩條連線及 owner 連線時的可用名額廣播，以兼容 OS／瀏覽器分別建立 link 的情況；NUS 資料流限單一連線，Keyless 依所有 owner link 的狀態判定。
+- 連線狀態列會標示本次是 `getDevices` 重用授權設備，或 `requestDevice` 掃描選取，方便確認實際使用路徑。
+- `pio run -e feature-debug` 成功，Node 主機測試 12 項、管理頁 JavaScript 語法檢查及 `git diff --check` 通過。尚未燒錄或在目標手機實測已授權裝置重連與 HID/NUS 共存。
+
+## 2027-01-02｜鎖芯行程逾時可設定
+
+- 依需求將 N20 行程逾時從固定 2000 ms 改為管理頁可設定，採 500–10000 ms 整數範圍、預設 2000 ms；設定保存於 NVS，`demo_state` 回報目前值，新的行程使用該時限。
+- 已完成 `pio run -e feature-debug`、Node 協定測試 8 項、GCC 鎖芯主機模擬、JavaScript 語法與 `git diff --check`；尚未燒錄或在測試台驗證 NVS 重啟保存、實際逾時及機構停機。
+
+## 2027-01-02｜D17 實體解除綁定按鈕
+
+- 將原本空接且未使用的 GPIO17（D17，L9110S A 通道預留腳）改作內部上拉的 owner 清除按鈕，按鈕另一端接 GND；韌體輪詢並以 40 ms 消抖，只在穩定按下沿觸發，開機時已按住不會誤觸發。
+- 按下會清除 ESP32 NVS owner、對應 BLE Bond 與 Keyless 設定，並中斷目前連線；若正在等待首次綁定則取消該連線。手機系統側 Bond 需使用者自行移除。
+- L9110S A 通道必須保持未連接。PlatformIO 建置成功，Node 協定測試 8 項、GCC 鎖控主機模擬及 `git diff --check` 通過；尚未燒錄新韌體或進行按鈕接線／板上觸發測試。
+
+## 2027-01-01｜HID 初始化 stack overflow 修復
+
+- CP210x COM3 啟動紀錄顯示舊韌體在 BT controller 初始化後發生 `stack overflow in task main` 並持續重啟，沒有進入 BLE advertising；因此網頁掃描清單看不到裝置。
+- HID 參數含 report map 與 report buffer，先前在預設 3584-byte main task stack 中建立並以值傳遞。改為靜態參數、只配置一個 report，並將 `CONFIG_ESP_MAIN_TASK_STACK_SIZE` 提高至 6144。
+- `pio run -e feature-debug` 與 COM3 燒錄成功；重啟後序列確認 `app_main` 正常返回並輸出 `Advertising BK_ESP`。Node 協定測試 8 項及 JavaScript／diff 檢查通過。尚未由網頁或手機實測掃描、HOGP 配對與自動重連。
+
+## 2027-01-01｜取消綁定後重新配對提示
+
+- 使用者回報取消綁定後裝置仍可見，但選取連線失敗；手機端尚未移除舊配對。韌體取消綁定時會刪除 ESP32 端 Bond 並斷線，手機端若保留舊 Bond 可能造成配對金鑰不同步。
+- 管理頁新增同手機重新綁定前，先從手機藍牙設定移除 `BK_ESP` 的操作提示。實際手機重新配對結果仍待使用者驗證。
+
+## 2027-01-01｜HOGP HID 自動連線基礎
+
+- 整合 NimBLE HID Service，提供 Consumer Control Report Map、HID Information、Protocol Mode、Control Point 與輸入報告；尚未把 D4 或其他輸入映射成媒體按鍵。
+- 廣播同時提供 NUS 與 HID `0x1812` UUID、Generic HID 外觀，完整裝置名稱改放 scan response；Web Bluetooth 以主廣播中的 NUS UUID 掃描。
+- 修正網頁掃描條件：韌體名稱移到 scan response 後，部分瀏覽器可能無法以 `namePrefix` 篩選；改為只用專案 NUS UUID 篩選，並以主機測試確認掃描條件。
+- 未綁定時允許已加密連線保持，以便網頁稍後綁定該 peer；此狀態不授權 NUS 管理或 Keyless。已有 owner 時仍拒絕非 owner。
+- PlatformIO `feature-debug` 建置成功；Node 協定測試 8 項、GCC 鎖控主機模擬、JavaScript 語法與 `git diff --check` 通過。尚未在手機／板上驗證 HOGP 配對、OS 自動重連及鎖具行為。
+
+## 2027-01-01｜BLE 擁有者綁定與 Keyless 原型
+
+- 管理頁新增藍芽頁與綁定／取消綁定控制。韌體只接受單一 BLE owner identity 的加密 NUS 管理連線，Bonding 與 owner identity 保存於 NVS；取消綁定同時停用 Keyless。
+- 新增 `set_keyless` 與離開／返回狀態機。已上鎖後 owner 斷線滿 10 秒才確認離開，同一 owner 重新連線時才提出開鎖；重啟後保守等待先觀察到 owner，再確認離開與返回。
+- 使用者選擇首次成功綁定者取得擁有權，以及以 BLE 連線狀態作為接近判定。這兩者均有限制：附近設備可能搶先綁定；連線狀態不代表實際距離。HID 服務未接入，Web Bluetooth 背景自動重連未保證。
+- Node BLE／協定主機測試 8 項通過，涵蓋 `set_keyless` 路由及未綁定網頁完成配對狀態轉換；GCC 鎖控主機模擬驗證離開需滿 10 秒、過早返回不開鎖、確認離開後返回才提出開鎖，及重啟後須重新觀察 owner。PlatformIO `feature-debug` clean 與最終增量建置成功，JavaScript 語法及 `git diff --check` 通過。尚未於板上驗證 BLE Bond 持久化、不同手機配對、取消綁定、離開／返回或任何機構動作。
+
 ## 2027-01-01｜鎖芯行程逾時位置修正
 
 - 修正開鎖／關鎖行程逾時後仍沿用舊端點位置，進而可能在兩端放開時誤啟動 88° 卡榫卡入並報成已上鎖的問題。

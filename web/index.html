@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>BK_ESP 車鎖管理</title>
   <link rel="stylesheet" href="css/style.css?v=console2">
-  <script type="module" src="js/app.js?v=tilt-detection1"></script>
+  <script type="module" src="js/app.js?v=connection-source1"></script>
 </head>
 <body>
 <header><div class="frame mast"><strong>BK_ESP</strong><span>車鎖管理</span></div></header>
@@ -26,8 +26,27 @@
   </section>
   <p id="message" role="status"></p>
   <div class="workspace">
-    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button><button data-page="core">鎖芯控制</button><button data-page="speaker">喇叭控制</button><button data-page="battery">電池電量</button><button data-page="logs">Log 系統</button></nav>
+    <nav aria-label="功能選單"><h2>功能選單</h2><button data-page="touch" aria-current="page">電容感測與警示</button><button data-page="latch">卡榫角度設定</button><button data-page="core">鎖芯控制</button><button data-page="speaker">喇叭控制</button><button data-page="battery">電池電量</button><button data-page="logs">Log 系統</button><button data-page="bluetooth">藍芽</button></nav>
     <div class="content">
+      <section id="bluetooth" hidden>
+        <div class="title"><small>BLE ／ 擁有者配對</small><h2>藍芽</h2></div>
+        <article><h3>設備綁定</h3>
+          <p>首次綁定由第一個完成 BLE 配對的設備成為擁有者。附近設備可能搶先綁定；此原型尚未要求車鎖上的實體確認。取消綁定會清除 ESP32 端 Bond 並停用自動開鎖；若要重新綁定同一手機，先在手機藍牙設定中移除 BK_ESP，再回到此頁重新連線配對。</p>
+          <p>裝置提供 HOGP Consumer Control HID profile；HID 與網頁使用的 NUS 是同一 GATT 伺服器上的服務，可共用連線。網頁會優先重用此來源已授權的 BK_ESP，若沒有唯一授權設備才掃描；手機與瀏覽器是否重用系統既有連線仍依平台而異。韌體也支援第二條連線作為相容方式。背景自動重連取決於手機平台與省電策略，請在測試台實測。HID 媒體按鍵目前未連結 D4。</p>
+          <p id="ownerStatus" role="status">尚未連線</p>
+          <div class="actions"><button id="bindOwner">綁定此設備</button><button id="unbindOwner">取消綁定</button></div>
+        </article>
+        <article><h3>免鑰匙</h3>
+          <label class="check"><input type="checkbox" id="autoUnlock">啟用靠近時自動開鎖</label>
+          <p>已上鎖後，擁有者 BLE 連線需中斷並持續 10 秒，再重新連線才會提出開鎖請求。重啟後需重新觀察一次離開再返回。連線只作為接近判定，不代表實際距離。Web Bluetooth 無法保證背景自動重連；請在隔離測試台驗證，勿用於實車。</p>
+          <p id="keylessStatus">等待裝置回報</p>
+        </article>
+        <article><h3>無連線自動上鎖</h3>
+          <label class="check"><input type="checkbox" id="autoLock">半小時沒有 BLE 連線時自動鎖車</label>
+          <p>啟用後，裝置連續未連上任何 BLE 30 分鐘且車鎖處於開鎖或待命狀態時會提出上鎖請求。重新連線或重啟會重新開始計時；不會因斷線、電壓回升或重新上電直接觸發。</p>
+          <p id="autoLockStatus">等待裝置回報</p>
+        </article>
+      </section>
       <section id="touch">
         <div class="title"><small>D27 ／ D13</small><h2>電容感測與警示</h2></div>
         <article><h3>即時感測</h3><dl class="metrics"><div><dt>原始計數</dt><dd id="raw">—</dd></div><div><dt>基準計數</dt><dd id="baseline">—</dd></div></dl></article>
@@ -41,6 +60,11 @@
       <section id="core" hidden>
         <article><h2>鎖芯控制</h2><p>位置未知時可直接選擇開鎖或關鎖；D4 雙擊預設往開鎖端尋位。</p>
         <p id="closeSupport"></p><p id="travel"></p><button id="unlock">開鎖</button> <button id="arm">關鎖</button> <button id="halt">停止</button></article>
+        <article><h3>鎖芯行程逾時</h3>
+          <label>逾時（500–10000 ms）<input id="travelTimeout" type="number" min="500" max="10000" step="1" required></label>
+          <button id="saveTravelTimeout">儲存行程逾時</button>
+          <p>馬達未在設定時間內到達目標端點時會停止並將位置設為未知；設定保存於裝置，重啟後仍生效。</p>
+        </article>
       </section>
       <section id="speaker" hidden>
         <div class="title"><small>LittleFS ／ I²S</small><h2>喇叭控制</h2></div>

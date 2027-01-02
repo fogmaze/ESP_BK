@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {Client, JsonLines} from '../../web/js/protocol.js';
-import {BluetoothLink, SERVICE, RX, TX} from '../../web/js/ble.js';
+import {BluetoothLink, SERVICE, OWNER_SERVICE, RX, TX} from '../../web/js/ble.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'bk-core-'));
 after(() => rmSync(dir, {recursive:true, force:true}));
@@ -42,13 +42,17 @@ test('byte-wise UTF-8', () => {
 
 test('settings reach the handler and a repeated stop remains available', () => {
     const result = run(bin, cmd(1,'set_touch',{topic:'1_20_10'}),
-        cmd(2,'set_latch',{topic:'1_88_103'}), cmd(3,'set_battery_threshold',{topic:'15'}),
-        cmd(4,'demo_stop'), cmd(3,'demo_state'));
+        cmd(2,'set_latch',{topic:'1_88_103'}), cmd(3,'set_travel_timeout',{topic:'2500'}),
+        cmd(4,'set_battery_threshold',{topic:'15'}), cmd(5,'set_keyless',{topic:'1'}),
+        cmd(6,'set_auto_lock',{topic:'1'}), cmd(7,'demo_stop'), cmd(4,'demo_state'));
     assert.deepEqual(result[0].data,{cmd:'set_touch',topic:'1_20_10'});
     assert.deepEqual(result[1].data,{cmd:'set_latch',topic:'1_88_103'});
-    assert.deepEqual(result[2].data,{cmd:'set_battery_threshold',topic:'15'});
-    assert.equal(result[3].ok,true);
-    assert.equal(result[4].error,'duplicate_id');
+    assert.deepEqual(result[2].data,{cmd:'set_travel_timeout',topic:'2500'});
+    assert.deepEqual(result[3].data,{cmd:'set_battery_threshold',topic:'15'});
+    assert.deepEqual(result[4].data,{cmd:'set_keyless',topic:'1'});
+    assert.deepEqual(result[5].data,{cmd:'set_auto_lock',topic:'1'});
+    assert.equal(result[6].ok,true);
+    assert.equal(result[7].error,'duplicate_id');
 });
 
 test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT link', async t => {
@@ -56,6 +60,10 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     const lines = createInterface({input:child.stdout})[Symbol.asyncIterator]();
     const tx = new EventTarget(), device = new EventTarget();
     let enabled = false;
+    const ownerStatus = {readValue:async()=>{
+        const bytes = Uint8Array.of(1,1,1,0);
+        return new DataView(bytes.buffer);
+    }};
     tx.startNotifications = async () => { enabled = true; };
     async function step(input) {
         child.stdin.write(input+'\n');
@@ -78,12 +86,18 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
     device.gatt = {
         connect: async()=>device.gatt, disconnect:()=>{ enabled=false; },
         getPrimaryService:async id=>{
+            if (id===OWNER_SERVICE)
+                return {getCharacteristic:async uuid=>uuid.includes('6e400102')
+                    ?ownerStatus:{writeValueWithResponse:async()=>{}}};
             assert.equal(id,SERVICE);
             return {getCharacteristic:async id=>id===RX?rx:id===TX?tx:null};
         }
     };
     globalThis.window = {isSecureContext:true};
-    Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>device}});
+    let requestOptions;
+    Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{
+        requestDevice:async options=>{requestOptions=options;return device;}
+    }});
     const client = new Client(new BluetoothLink(), () => {});
     t.after(async()=>{
         client.close();
@@ -94,12 +108,82 @@ test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT lin
         await exit;
     });
     await client.connect();
+    assert.deepEqual(requestOptions.filters,[{services:[SERVICE]}]);
+    assert.equal(client.link.selectionMethod,'requestDevice');
     assert.equal(client.info.close_enabled,true);
     assert.equal(client.info.firmware_version,'feature-debug-1');
     assert.equal((await client.request({cmd:'ping'})).data.pong,true);
     await assert.rejects(client.request({cmd:'unlock'}), /未知指令/);
     device.dispatchEvent(new Event('gattserverdisconnected'));
     assert.ok(client.closed && !enabled);
+});
+
+test('Web Bluetooth reuses a single previously permitted BK_ESP without scanning', async t => {
+    const device = new EventTarget();
+    const status = Uint8Array.of(0,0,0,0);
+    device.name = 'BK_ESP';
+    device.gatt = {
+        connect:async()=>device.gatt,
+        disconnect:()=>{},
+        getPrimaryService:async id=>{
+            assert.equal(id,OWNER_SERVICE);
+            return {getCharacteristic:async uuid=>uuid.includes('6e400102')
+                ? {readValue:async()=>new DataView(status.buffer)}
+                : {writeValueWithResponse:async()=>{}}};
+        }
+    };
+    globalThis.window = {isSecureContext:true};
+    Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{
+        getDevices:async()=>[device],
+        requestDevice:async()=>assert.fail('should reuse the permitted device')
+    }});
+    const link = new BluetoothLink();
+    t.after(()=>{
+        link.close();
+        delete navigator.bluetooth;
+        delete globalThis.window;
+    });
+    await link.open(()=>{},()=>{});
+    assert.equal(link.device,device);
+    assert.equal(link.selectionMethod,'getDevices');
+    assert.equal(link.ownerStatus.bound,false);
+});
+
+test('unbound Bluetooth page can bind, wait for pairing, then enable management GATT', async t => {
+    let status = Uint8Array.of(0,0,0,0);
+    let notifications = false;
+    const tx = new EventTarget(), device = new EventTarget();
+    tx.startNotifications = async () => { notifications = true; };
+    const rx = {writeValueWithResponse:async()=>{}};
+    const action = {writeValueWithResponse:async value=>{
+        assert.deepEqual([...value],[1]);
+        status = Uint8Array.of(1,1,1,0);
+    }};
+    const ownerService = {getCharacteristic:async id=>
+        id.includes('6e400102') ? {readValue:async()=>new DataView(status.buffer)} : action};
+    const uartService = {getCharacteristic:async id=>id===RX?rx:id===TX?tx:null};
+    device.name = 'BK_ESP';
+    device.gatt = {
+        connected:true,
+        connect:async()=>device.gatt,
+        disconnect:()=>{notifications=false;},
+        getPrimaryService:async id=>id===OWNER_SERVICE?ownerService:uartService
+    };
+    globalThis.window = {isSecureContext:true};
+    Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{requestDevice:async()=>device}});
+    const link = new BluetoothLink();
+    t.after(()=>{
+        link.close();
+        delete navigator.bluetooth;
+        delete globalThis.window;
+    });
+    await link.open(()=>{},()=>{});
+    assert.equal(link.authorized,undefined);
+    assert.equal(link.ownerStatus.bound,false);
+    await link.bindOwner();
+    assert.equal(link.authorized,true);
+    assert.equal(link.ownerStatus.owner,true);
+    assert.equal(notifications,true);
 });
 
 test('bench and audio commands respect the line boundary and direct lock is rejected', () => {

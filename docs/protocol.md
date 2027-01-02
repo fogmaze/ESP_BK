@@ -2,7 +2,7 @@
 
 [開發指南](../AGENTS.md) · [系統設計](design.md) · [硬體](hardware.md) · [目前狀態](status.md)
 
-目前版本為 `feature-debug-1`，廣播名稱為 `BK_ESP`，僅接受一條連線。目前 BLE 模式為 bench，尚未驗證擁有者。
+目前版本為 `feature-debug-1`，廣播名稱為 `BK_ESP`，最多接受兩條 BLE 連線；HID 與 NUS 是同一 GATT 伺服器的不同服務，可共用一條實體連線，同一時間僅一條連線可使用 NUS 管理資料流。管理連線使用單一 BLE Bond 擁有者；首次配對使用 Just Works，沒有 MITM 防護。
 
 ## GATT 與 JSON Lines
 
@@ -14,6 +14,13 @@
 | RX | `6e400002-b5a3-f393-e0a9-e50e24dcca9e` | Write 或 Write Without Response |
 | TX | `6e400003-b5a3-f393-e0a9-e50e24dcca9e` | Notify，先啟用通知才能寫入 RX |
 
+- NUS 管理指令與通知只在擁有者的加密連線上處理；韌體只接受已綁定 peer identity。未綁定或非擁有者不可使用管理指令。
+- 擁有者設定服務：Service `6e400101-b5a3-f393-e0a9-e50e24dcca9e`、Status `6e400102-b5a3-f393-e0a9-e50e24dcca9e`（讀取 4 bytes：已綁定、目前 peer 為擁有者、已加密、配對等待中）、Action `6e400103-b5a3-f393-e0a9-e50e24dcca9e`（寫入 `0x01` 綁定、`0x02` 取消綁定）。綁定要求 BLE 配對完成並保存 Bond；擁有者位址與 Bond 保存於 NVS。
+- 首次成功綁定者成為唯一擁有者；首次註冊沒有實體確認，附近設備可能搶先綁定。取消綁定會清除 ESP32 端擁有者 Bond 並停用 Keyless，也會中斷連線。手機作業系統可能保留舊 Bond；同一手機重新綁定前，先在系統藍牙設定中移除 `BK_ESP`，再由管理頁重新配對。解除或遺失 Bond 後的其他實體復原流程尚未實作。
+- 實體復原按鈕配置在 D17，內部上拉，按下接地並經 40 ms 消抖。按下時清除 ESP32 端 owner identity、BLE Bond 與 Keyless 設定，並中斷目前 BLE 連線；若正等待初次配對則取消該連線。若沒有 owner 或待配對狀態則不改變綁定資料。手機端 Bond 不會由 ESP32 清除，重新配對前須在手機系統藍牙設定移除 `BK_ESP`。D17 不可再接 L9110S A 通道。
+- 廣播包含 HID Service `0x1812`、Generic HID 外觀及 NUS 服務 UUID；`BK_ESP` 完整名稱放在 scan response。Web Bluetooth 以 NUS 服務 UUID 篩選，不依賴 scan response 的名稱篩選。HOGP 提供 Consumer Control Report Map、HID Information、Protocol Mode、Control Point 與一個輸入報告。報告目前沒有連結 D4，僅供手機系統辨識 HID profile 並管理連線；OS 背景自動重連需依目標手機實測，不能保證。
+- HID 與 NUS 可在同一 GATT 連線上存取；手機作業系統與瀏覽器是否共用已建立的連線，依平台而異。管理頁會先用 Web Bluetooth `getDevices()` 重用此網頁來源先前授權的唯一 `BK_ESP`，找不到唯一已授權設備時才開啟掃描選擇器。已綁定 owner 連線時，只要仍有可用名額，韌體會繼續廣播，供需要另建連線的平台使用；最多兩條，第三條會被拒絕。未綁定期間只接受一條連線，避免另一個對端加入首次配對流程。
+- Keyless 共用已綁定 owner BLE 連線狀態，不區分 HID 或 NUS 管理用途。NUS 指令及通知仍只允許 owner 加密連線；未綁定時可建立 BLE 連線，但不會因此獲得管理權或觸發 Keyless。
 - UTF-8 JSON Lines，每則訊息結尾送出實際的 LF（`0x0A`）。接收端支援跨包重組與同包多行。韌體每行最多接收 512 bytes（不含 LF），送出最多 1024 bytes（含 LF）。超長輸入丟棄到下一個 LF。
 - 每個請求包含 `id`、`cmd` 與選用的 `topic`，拒絕重複欄位。角度與設定值使用字串。
 - `id` 為 1 到 4294967295 的十進位整數。同一連線嚴格遞增，立即停止可重送。
@@ -29,11 +36,14 @@
 | demo_servo | 校正試轉，角度字串為 45–135 |
 | set_touch | 如 1_20_10，表示啟用、降幅 20%、亮燈 10 秒。範圍 5–75%、1–60 秒 |
 | set_latch | 如 1_88_103，表示啟用、卡入 88°、退出 103°。兩個角度各為 45–135° |
+| set_travel_timeout | topic 為 500–10000 的整數毫秒，設定 N20 鎖芯行程逾時；預設 2000 ms，保存於 NVS |
+| set_keyless | topic 為 0 或 1，停用或啟用擁有者離開後返回自動開鎖；設定保存於 NVS |
+| set_auto_lock | topic 為 0 或 1，停用或啟用半小時無任何 BLE 連線後自動上鎖；設定保存於 NVS |
 | log_list | topic 為從最新紀錄起算的十進位 offset；每次回傳最多 4 筆及 enabled、count、dropped、write_failed、latest_seq 狀態 |
 | log_enable | topic 為 0 或 1，停用或啟用紀錄，設定保存於 NVS |
 | log_clear | 無 topic，刪除 LittleFS 中全部 log 檔案與待寫入紀錄 |
 
-成功回覆與 `demo_state` 均傳回 `touch_cfg`、`latch_cfg`，為上述順序的整數陣列。另含 `touch_raw`、`baseline`、`touch_active`、`warning_led`。參數越界回覆 `invalid_config`，PWM 輸出中回覆 `stop_pwm_first`，儲存失敗回覆 `storage_error`，停用卡榫校正時試轉回覆 `latch_disabled`。
+鎖芯控制及功能設定指令的成功回覆與 `demo_state` 均傳回 `touch_cfg`、`latch_cfg`（上述順序的整數陣列）及 `travel_timeout`（毫秒）。另含 `touch_raw`、`baseline`、`touch_active`、`warning_led`。參數越界回覆 `invalid_config`，PWM 輸出中回覆 `stop_pwm_first`，儲存失敗回覆 `storage_error`，停用卡榫校正時試轉回覆 `latch_disabled`。
 
 送出 `{"id":3,"cmd":"demo_servo","topic":"90"}`，角度格式或範圍錯誤回覆 `invalid_angle`。兩端須穩定放開至少 20 ms 且無故障（`check_limits`）。保持期間可直接換角。
 
@@ -45,17 +55,19 @@ D27 原始計數讀取失敗時回傳 null。
 
 入口為 [web/index.html](../web/index.html)，樣式在 `web/css/`，連線、協定與介面分別在 `web/js/` 的 `ble.js`、`protocol.js`、`app.js`。
 
-在根目錄執行 `python -m http.server 8765 --bind 127.0.0.1 --directory web`，同機開啟[管理頁](http://127.0.0.1:8765/)。手機使用 HTTPS 與支援 Web Bluetooth 的瀏覽器。
+在根目錄執行 `python -m http.server 8765 --bind 127.0.0.1 --directory web`，同機開啟[管理頁](http://127.0.0.1:8765/)。手機使用 HTTPS 與支援 Web Bluetooth 的瀏覽器。若同一瀏覽器來源先前已授權 `BK_ESP`，管理頁會優先直接重用授權設備，不要求重新掃描；首次使用或沒有唯一授權設備時才顯示掃描選擇器。連線狀態會標示本次使用 `getDevices` 或 `requestDevice`。
 
 - **硬體資訊**以 `demo_state` 顯示機構狀態、兩端接點、SG90 指令角度與 PWM、觸碰、警示燈、D33 傾倒偵測及故障原因。故障優先於校正與端點摘要，兩端放開時位置未知。各功能頁共用此區，斷線時清除讀值。下方列出開發板配置、裝置名稱、韌體版本與 BLE 加密狀態。
 - **重新啟動**可由硬體資訊區的「重新啟動」按鈕送出 `restart` 指令；裝置先停止機構，再於回覆後重新啟動。
-- **鎖芯控制**在收到裝置狀態後可直接送出開鎖、關鎖、停止。網頁顯示裝置的關鎖能力及實際回覆；舊版未提供 close_enabled 時標示為未回報。
-- **功能選單**可切換電容感測與警示、卡榫角度設定、鎖芯控制、喇叭控制、電池電量及 Log 系統。Log 頁可切換紀錄、清除所有舊紀錄，並選擇每頁查看 10、30、50 或 100 筆（預設 30）；網頁以每段最多 4 筆的 BLE 回覆連續讀取並合併，預設從最新紀錄開始。較舊／較新按鈕依所選筆數翻頁。PWM 或機構動作期間不可操作儲存功能。離線時可查看各頁，連線後才能儲存或試轉。參數與實機操作見[驗收步驟](demo.md#兩項功能設定版驗收)。
+- **藍芽**頁可綁定目前 BLE 對端或取消綁定，並切換 Keyless。已上鎖後，擁有者連線中斷滿 10 秒才確認離開；同一擁有者重新連線後才提出開鎖請求。重啟後先等待觀察到擁有者，再重新判斷離開／返回。判定以連線狀態為準，非距離量測；Web Bluetooth 背景運作與自動重連不保證。
+  - 藍芽頁另可啟用「半小時沒有 BLE 連線時自動鎖車」。裝置連續無任何 BLE 連線 30 分鐘且處於開鎖或待命狀態時提出本機上鎖請求；任何 BLE 連線或重啟後重新開始計時，不因斷線、重啟或電壓回升直接上鎖。
+- **鎖芯控制**在收到裝置狀態後可直接送出開鎖、關鎖、停止，並可設定 500–10000 ms 的馬達行程逾時（預設 2000 ms）；逾時設定保存於 NVS。網頁顯示裝置的關鎖能力及實際回覆；舊版未提供 close_enabled 時標示為未回報。
+- **功能選單**可切換電容感測與警示、卡榫角度設定、鎖芯控制、喇叭控制、電池電量、Log 系統及藍芽。Log 頁可切換紀錄、清除所有舊紀錄，並選擇每頁查看 10、30、50 或 100 筆（預設 30）；網頁以每段最多 4 筆的 BLE 回覆連續讀取並合併，預設從最新紀錄開始。較舊／較新按鈕依所選筆數翻頁。PWM 或機構動作期間不可操作儲存功能。離線時可查看各頁，連線後才能儲存或試轉。參數與實機操作見[驗收步驟](demo.md#兩項功能設定版驗收)。
 
 ## 隔離測試台擴充
 
-- 工作室操作時，使用者自行確認車輛停妥，直接按「開鎖」或「關鎖」。兩者都免重複確認；關鎖無須先設定電量。喇叭控制頁選取音檔，電池電量頁校準 D34。所有操作沿用 bench 連線，無擁有者驗證。傳送 demo_state 會刷新 1200 ms 心跳。
-- 測試台須先拆離車輪，確認方向、角度、電源與行程。馬達行程預設啟用。開鎖可直接操作。兩種來源都不需要電池校準或設定保留電壓。預設建置直接提供關鎖，get_info 回報 close_enabled 為 true。N20 行程上限 2 秒，端點停機後複查 30 ms，SG90 命令維持 400 ms。這些均為測試值。
+- 工作室操作時，使用者自行確認車輛停妥，直接按「開鎖」或「關鎖」。兩者都免重複確認；關鎖無須先設定電量。喇叭控制頁選取音檔，電池電量頁校準 D34。網頁遠端操作須使用已綁定擁有者的加密 BLE 連線；本機 D4 仍可離線使用。傳送 demo_state 會刷新 1200 ms 心跳。
+- 測試台須先拆離車輪，確認方向、角度、電源與行程。馬達行程預設啟用。開鎖可直接操作。兩種來源都不需要電池校準或設定保留電壓。預設建置直接提供關鎖，get_info 回報 close_enabled 為 true。N20 行程逾時預設 2000 ms，可設 500–10000 ms；逾時時立即停止驅動並將位置設為未知。端點停機後複查 30 ms，SG90 命令維持 400 ms。這些均為測試值。
 - bench_close 與 bench_unlock 分別直接請求關鎖、開鎖。D4 雙擊獨立執行，在開鎖端請求關鎖，在閉鎖端或兩端放開時請求開鎖。兩種來源共用機械互鎖、端點及行程時限。關鎖會分別回報 mechanism_fault、stop_pwm_first、already_locked、mechanism_busy、limit_unstable、stale_limit、at_closed_limit 或 check_limits。兩端穩定放開時，開鎖與關鎖命令都先退出卡榫，再向指定端點尋位。若電池讀值有效且電量不高於可設定低電門檻（預設 20%），或電壓已達選配的保留電壓，會回覆 reserve_required。未校準時略過電量判斷。BLE 動作在斷線或心跳逾時停機，本機動作可離線完成。demo_stop 可停止任一來源的動作。
 - phase 回報 idle、unknown、closed、unlocked、closing、check_closed、engage、locked、release、release_to_close、opening、check_open。unlocked 表示待命時開鎖端已穩定，行程觸發目標端點後經 30 ms 停機等待，按鈕可回彈。closed 表示閉鎖端穩定觸發，卡榫狀態未確認。閉鎖端單獨觸發後，卡榫未執行、正在執行或已完成分別對應 closed、engage、locked；手動觸底由韌體自動執行既有卡入角度，無須再發 bench_close。
 - 端點觸底與放開分開處理。任何時刻確認 D32 或 D23 觸底時更新對應位置，按鈕彈開後狀態保持為 unlocked 或 closed；僅實際端點矛盾、故障或機構動作逾時依既定規則處理。

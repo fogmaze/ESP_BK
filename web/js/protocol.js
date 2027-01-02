@@ -65,7 +65,8 @@ export class Client {
             try { this.lines.feed(bytes, msg => this.receive(msg)); }
             catch (err) { this.close(err.message); }
         }, () => this.close('藍牙連線已中斷'));
-        this.info = (await this.request({cmd:'get_info'})).data;
+        if (this.link.authorized)
+            this.info = (await this.request({cmd:'get_info'})).data;
     }
 
     request(command) {

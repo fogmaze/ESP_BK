@@ -15,6 +15,7 @@ typedef struct {
     size_t used;
     bool discard;
     bool encrypted;
+    bool bonded;
 } bk_session_t;
 
 // The consumer copies a whole JSON line, including LF, before returning.

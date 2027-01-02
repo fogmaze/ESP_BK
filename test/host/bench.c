@@ -20,6 +20,12 @@ static void gesture(int now) {
     press(0,now); press(1,now+40); press(0,now+80); press(1,now+120);
 }
 int main(void) {
+    uint32_t parsed_timeout;
+    assert(parse_travel_timeout("500",&parsed_timeout) && parsed_timeout==500);
+    assert(parse_travel_timeout("10000",&parsed_timeout) && parsed_timeout==10000);
+    assert(!parse_travel_timeout("499",&parsed_timeout));
+    assert(!parse_travel_timeout("10001",&parsed_timeout));
+    assert(!parse_travel_timeout("2s",&parsed_timeout));
     demo.raw=OPEN; demo.position=UNKNOWN; demo.heartbeat=0; level=10; voltage=6000;
     step(40); step(70); gesture(100); assert(phase==IDLE && !clip && !direction);
     threshold=5;
@@ -131,12 +137,16 @@ int main(void) {
     phase=IDLE; demo.fault=NULL; demo.heartbeat=0; demo.position=CLOSED;
     demo.raw=CLEAR; demo.changed=60000;
     local_motion=true;
+    travel_timeout_ms=750;
     start_travel(OPENING,60000);
     step(60001);
     assert(direction==-1);
-    step(62000);
+    step(60749);
+    assert(phase==OPENING && direction==-1);
+    step(60750);
     assert(phase==IDLE && !direction && !servo);
     assert(demo.position==UNKNOWN);
+    travel_timeout_ms=2000;
     step(62400);
     assert(phase==IDLE && !direction && servo==0);
     // Startup always commands the configured release angle, even when latching is disabled.
@@ -156,5 +166,46 @@ int main(void) {
     demo.raw=INVALID; demo.fault="both_limits"; startup_release_pending=true;
     step(60500);
     assert(phase==IDLE && servo==0 && !startup_release_pending);
+    // Keyless needs a full confirmed absence and a later owner return.
+    phase=LOCKED; demo.raw=CLOSED; demo.fault=NULL; demo.pwm=false;
+    latch_config.enabled=1; keyless_enabled=true; keyless_stage=KEYLESS_WAIT_LEAVE;
+    owner_seen=true; owner_present=false; owner_absent_since=63001;
+    step(68000);
+    owner_present=true; owner_absent_since=0;
+    step(68001);
+    assert(phase==LOCKED && keyless_stage==KEYLESS_WAIT_LEAVE);
+    owner_present=false; owner_absent_since=70000;
+    step(79999);
+    assert(phase==LOCKED && keyless_stage==KEYLESS_WAIT_LEAVE);
+    step(80000);
+    assert(phase==LOCKED && keyless_stage==KEYLESS_ARMED);
+    owner_present=true; owner_absent_since=0;
+    step(80001);
+    assert(phase==RELEASE && local_motion);
+    // After restart, don't arm until the owner has been observed again.
+    phase=LOCKED; demo.raw=CLOSED; local_motion=false;
+    keyless_stage=KEYLESS_WAIT_LEAVE; owner_seen=false;
+    owner_present=false; owner_absent_since=0;
+    step(90000); step(100000);
+    assert(phase==LOCKED && keyless_stage==KEYLESS_WAIT_LEAVE);
+    // 30 minutes without any BLE connection automatically requests a lock.
+    halt_core(NULL);
+    demo.fault=NULL; demo.raw=CLEAR; demo.changed=100000;
+    latch_config.enabled=1; level=-1; voltage=0;
+    auto_lock_enabled=true; ble_connected=false; ble_disconnected_since=100000;
+    step(110000);
+    assert(phase==IDLE);
+    step(1899999);
+    assert(phase==IDLE);
+    step(1900000);
+    assert(phase==RELEASE_TO_CLOSE);
+    halt_core(NULL);
+    // Reconnection clears and restarts the disconnect timer.
+    ble_connected=true; ble_disconnected_since=0;
+    demo.raw=CLEAR; demo.changed=1900100;
+    step(1900100);
+    ble_connected=false; ble_disconnected_since=1900100;
+    step(3700100);
+    assert(phase==RELEASE_TO_CLOSE);
     return 0;
 }
