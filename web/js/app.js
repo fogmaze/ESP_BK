@@ -30,7 +30,13 @@ function display(next) {
     const previous = state;
     state = next;
     show('travel', next && ({unknown:'鎖芯位置未知',closed:'已到閉鎖端，卡榫未確認',unlocked:'已開鎖',idle:mechanismStatus(next),closing:'鎖芯閉合中',check_closed:'複查閉鎖端',engage:'卡榫卡入中',locked:'上鎖流程完成',release:'卡榫退出中',release_to_close:'關鎖前退出卡榫',opening:'鎖芯開啟中',check_open:'複查開鎖端'}[next.phase]));
-    show('batteryReading', next && `ADC ${next.adc ?? '—'} ／ ${next.mv || '—'} mV ／ ${next.pct >= 0 ? next.pct + '%' : '待校準'} ／ ${next.eco ? '省電' : '一般'}取樣`);
+    const powerMode = next?.power_mode === 1 ? 'Modem Sleep' : '一般';
+    const powerStatus = next?.power_mode === 1
+        ? next.power_policy_active ? '待機省電中' : '連線期間暫停'
+        : '常態運作';
+    show('batteryReading', next && `ADC ${next.adc ?? '—'} ／ ${next.mv || '—'} mV ／ ${next.pct >= 0 ? next.pct + '%' : '待校準'} ／ ${powerMode}（${powerStatus}）`);
+    if (next?.power_mode !== previous?.power_mode)
+        el('powerMode').value = String(next?.power_mode ?? 0);
     if (next?.battery_threshold !== previous?.battery_threshold)
         el('batteryThreshold').value = next?.battery_threshold ?? '';
     if (next?.travel_timeout !== previous?.travel_timeout)
@@ -73,7 +79,7 @@ function controls() {
     const busy = !state || !!pending;
     for (const [key] of configurations) el(key + 'Form').elements[0].disabled = busy || state.pwm;
     for (const id of ['arm','unlock','upload','refreshFiles','saveHorn','saveTilt','testHorn','testTilt',
-        'hornFile','tiltFile','gain','saveTiltVolume','calibrate','saveBatteryThreshold','economy',
+        'hornFile','tiltFile','gain','saveTiltVolume','calibrate','saveBatteryThreshold','powerMode','savePowerMode',
         'logEnabled','logPageSize','saveLogSetting','refreshLogs','clearLogs','newerLogs','olderLogs',
         'autoUnlock','autoLock','travelTimeout','saveTravelTimeout'])
         el(id).disabled = busy || state.pwm;
@@ -311,7 +317,8 @@ el('saveBatteryThreshold').onclick = () => el('batteryThreshold').reportValidity
     action('set_battery_threshold', el('batteryThreshold').value, '已儲存低電門檻');
 el('saveTravelTimeout').onclick = () => el('travelTimeout').reportValidity() &&
     action('set_travel_timeout', el('travelTimeout').value, '已儲存鎖芯行程逾時');
-el('economy').onclick = () => action('set_economy', state.eco ? '0' : '1', '已更新取樣模式');
+el('savePowerMode').onclick = () =>
+    action('set_power_mode', el('powerMode').value, '已儲存待機模式');
 
 function renderAudioFiles(catalog) {
     if (!Array.isArray(catalog.files) || typeof catalog.speaker !== 'string' || typeof catalog.tilt !== 'string')
@@ -400,7 +407,7 @@ function logValue(record) {
     case 5: return lockPhases[value] || `狀態代碼 ${value}`;
     case 6: return value < 0 ? '往開鎖端' : value > 0 ? '往閉鎖端' : '停止';
     case 7: return value ? `角度 ${value}°` : '停止 PWM';
-    case 8: return ({1:'單擊短鳴',2:'長按鳴笛',3:'靜音雙擊關鎖',4:'靜音雙擊開鎖'})[value] || `代碼 ${value}`;
+    case 8: return ({1:'單擊短鳴',2:'長按鳴笛',3:'靜音雙擊關鎖',4:'靜音雙擊開鎖',5:'上鎖雙擊靜音（無動作）'})[value] || `代碼 ${value}`;
     case 9: case 10: case 11: case 13: return value ? '啟用／觸發' : '解除／恢復';
     case 12: return ({0:'停止播放',1:'喇叭循環',2:'傾倒警報',3:'喇叭試播',4:'警報試播'})[value] || `代碼 ${value}`;
     case 14: return ({

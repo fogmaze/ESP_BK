@@ -27,12 +27,11 @@ static bool parse_config(bool touch, const char *topic, feature_config_t *out)
 typedef struct {
     double baseline;
     bool active;
-    unsigned consecutive;
     uint32_t raw;
     int64_t light_until;
 } touch_state_t;
 
-// Called at 20 ms intervals. Three matching samples confirm an edge.
+// The configured baseline drop is the single touch/release threshold.
 static void update_touch(touch_state_t *s, feature_config_t c, uint32_t raw, int64_t now)
 {
     if (!raw || !c.enabled) {
@@ -41,14 +40,10 @@ static void update_touch(touch_state_t *s, feature_config_t c, uint32_t raw, int
     }
     s->raw = raw;
     if (!s->baseline) s->baseline = raw;
-    double drop = s->active ? c.first * 0.5 : c.first;
-    bool pressed = raw < s->baseline * (1.0 - drop / 100.0);
-    if (pressed == s->active) {
-        s->consecutive = 0;
-        if (!pressed) s->baseline += (raw - s->baseline) / 64.0;
-    } else if (++s->consecutive >= 3) {
-        s->consecutive = 0;
+    bool pressed = raw < s->baseline * (1.0 - c.first / 100.0);
+    if (pressed != s->active) {
         s->active = pressed;
         if (!pressed) s->light_until = now + 1000 * c.second;
     }
+    if (!pressed) s->baseline += (raw - s->baseline) / 64.0;
 }

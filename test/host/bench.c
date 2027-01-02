@@ -39,7 +39,10 @@ int main(void) {
     step(831); assert(servo==88); step(1231); assert(phase==LOCKED && !servo);
     tilt=0; step(1232); step(1300); assert(clip==2);
     assert(demo.tilt_detected);
-    gesture(1310); assert(phase==RELEASE && local_motion); step(1460); assert(servo==103); step(1860); step(1861);
+    tilt=1; step(1301); clip=0;
+    gesture(1310); assert(phase==LOCKED && !local_motion && !clip);
+    local_motion=true; begin_unlock(demo.raw); step(1460); assert(phase==RELEASE && servo==103);
+    step(1860); step(1861);
     assert(direction==-1); demo.raw=OPEN; step(1900); step(1931); assert(phase==IDLE && !direction);
     assert(request_close(2200,false)==NULL); step(2350); assert(direction==1);
     step(5000); assert(!servo && !direction && demo.fault);
@@ -207,5 +210,18 @@ int main(void) {
     ble_connected=false; ble_disconnected_since=1900100;
     step(3700100);
     assert(phase==RELEASE_TO_CLOSE);
+    halt_core(NULL);
+    phase=LOCKED; demo.raw=CLOSED; demo.position=CLOSED; demo.fault=NULL;
+    keyless_enabled=false; auto_lock_enabled=false; local_motion=false;
+    level=-1; voltage=0; button=1; tilt=1;
+    step(3700200); step(3700250);
+    clip=0; gesture(3700300);
+    assert(phase==LOCKED && !local_motion && !clip);
+    press(0,3700500); press(1,3700540); step(3700816);
+    assert(phase==LOCKED && clip==1);
+    step(3700967); assert(clip==0);
+    press(0,3701000); step(3701151);
+    assert(phase==LOCKED && clip==1);
+    press(1,3701200); assert(clip==0);
     return 0;
 }

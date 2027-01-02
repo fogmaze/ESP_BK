@@ -57,7 +57,8 @@ static SemaphoreHandle_t log_flush_mutex;
 static QueueHandle_t log_queue;
 static FILE *upload_file;
 static atomic_int selected, volume = 30, tilt_volume = 30, preview_slot;
-static atomic_int economy, reading, measured, percent = -1, battery_threshold = 20;
+static atomic_int power_mode, reading, measured, percent = -1, battery_threshold = 20;
+static atomic_bool ble_connected;
 static atomic_bool log_enabled, log_write_safe = true;
 static atomic_uint log_dropped, log_write_failures;
 typedef struct {
@@ -78,6 +79,7 @@ static nvs_handle_t prefs;
 typedef struct { int raw, reference, empty, full; } calibration_t;
 static calibration_t calibration;
 static SemaphoreHandle_t battery_mutex;
+static TaskHandle_t battery_task_handle;
 static i2s_chan_handle_t tx;
 
 int audio_volume(void) { return atomic_load(&volume); }
@@ -87,7 +89,13 @@ int battery_percent(void) { return atomic_load(&percent); }
 int battery_mv(void) { return atomic_load(&measured); }
 int battery_raw(void) { return atomic_load(&reading); }
 int battery_threshold_percent(void) { return atomic_load(&battery_threshold); }
-bool economy_enabled(void) { return atomic_load(&economy); }
+int accessories_power_mode(void) { return atomic_load(&power_mode); }
+
+void accessories_set_ble_connection(bool connected)
+{
+    atomic_store(&ble_connected, connected);
+    if (battery_task_handle) xTaskNotifyGive(battery_task_handle);
+}
 
 static void log_path(char *path, size_t capacity, unsigned index)
 {
@@ -646,7 +654,9 @@ static void sample_voltage(void *arg)
             previous_low = low;
             accessories_log_event(BK_LOG_BATTERY, low ? 1 : 0);
         }
-        vTaskDelay(pdMS_TO_TICKS(economy_enabled() ? 5000 : 500));
+        uint32_t interval_ms = atomic_load(&ble_connected) ? 500 :
+            accessories_power_mode() == 1 ? 5000 : 500;
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(interval_ms));
     }
 }
 
@@ -895,15 +905,18 @@ const char *accessory_command(const char *cmd, const char *topic, char *data, si
         atomic_store(&preview_slot, slot);
         xSemaphoreGive(audio_mutex);
     } else if (!strcmp(cmd,"set_volume") || !strcmp(cmd,"set_tilt_volume") ||
-               !strcmp(cmd,"set_economy") || !strcmp(cmd,"set_battery_threshold")) {
-        bool power=!strcmp(cmd,"set_economy");
+               !strcmp(cmd,"set_power_mode") || !strcmp(cmd,"set_battery_threshold")) {
+        bool power=!strcmp(cmd,"set_power_mode");
         bool tilt=!strcmp(cmd,"set_tilt_volume");
         bool threshold=!strcmp(cmd,"set_battery_threshold");
         if (sscanf(topic,"%3d%c",&a,&tail)!=1 || a<0 || a>(power?1:100)) return "invalid_config";
-        const char *key = power ? "economy" : tilt ? "tilt_volume" :
+        const char *key = power ? "power_mode" : tilt ? "tilt_volume" :
                           threshold ? "battery_threshold" : "volume";
         if (nvs_set_i32(prefs,key,a)!=ESP_OK || nvs_commit(prefs)!=ESP_OK) return "storage_error";
-        if (power) atomic_store(&economy,a);
+        if (power) {
+            atomic_store(&power_mode,a);
+            if (battery_task_handle) xTaskNotifyGive(battery_task_handle);
+        }
         else if (threshold) atomic_store(&battery_threshold,a);
         else atomic_store(tilt ? &tilt_volume : &volume,a);
     } else if (!strcmp(cmd,"set_battery")) {
@@ -982,7 +995,28 @@ void accessories_start(void)
     int32_t setting;
     if (nvs_get_i32(prefs,"volume",&setting)==ESP_OK && setting>=0 && setting<=100) atomic_store(&volume,setting);
     if (nvs_get_i32(prefs,"tilt_volume",&setting)==ESP_OK && setting>=0 && setting<=100) atomic_store(&tilt_volume,setting);
-    if (nvs_get_i32(prefs,"economy",&setting)==ESP_OK) atomic_store(&economy,setting==1);
+    esp_err_t mode_err = nvs_get_i32(prefs, "power_mode", &setting);
+    if (mode_err == ESP_OK && setting >= 0 && setting <= 1) {
+        atomic_store(&power_mode, setting);
+    } else {
+        if (mode_err == ESP_OK)
+            ESP_LOGW(tag, "Ignoring invalid power mode: %" PRId32, setting);
+        else if (mode_err != ESP_ERR_NVS_NOT_FOUND)
+            ESP_LOGW(tag, "Unable to read power mode: %s", esp_err_to_name(mode_err));
+        int32_t old_economy;
+        esp_err_t old_err = nvs_get_i32(prefs, "economy", &old_economy);
+        if (old_err == ESP_OK && (old_economy == 0 || old_economy == 1)) {
+            atomic_store(&power_mode, old_economy);
+            esp_err_t migration_err = nvs_set_i32(prefs, "power_mode", old_economy);
+            if (migration_err == ESP_OK) migration_err = nvs_commit(prefs);
+            if (migration_err != ESP_OK)
+                ESP_LOGW(tag, "Unable to migrate saved power mode: %s",
+                         esp_err_to_name(migration_err));
+        } else if (old_err != ESP_OK && old_err != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(tag, "Unable to read legacy power mode: %s",
+                     esp_err_to_name(old_err));
+        }
+    }
     if (nvs_get_i32(prefs,"battery_threshold",&setting)==ESP_OK && setting>=0 && setting<=100) atomic_store(&battery_threshold,setting);
     calibration_t saved;
     size_t size=sizeof(saved);
@@ -1003,6 +1037,7 @@ void accessories_start(void)
     ESP_ERROR_CHECK(xTaskCreate(event_log_writer, "event_log", 3072, NULL, 2, NULL) == pdPASS ?
                     ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(playback,"speaker",3072,NULL,5,NULL)==pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(xTaskCreate(sample_voltage,"battery",3072,NULL,3,NULL)==pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(xTaskCreate(sample_voltage,"battery",3072,NULL,3,
+                                &battery_task_handle)==pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     accessories_log_event(BK_LOG_BOOT, 0);
 }

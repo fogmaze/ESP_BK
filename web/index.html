@@ -53,7 +53,7 @@
         <article><h3>警示設定</h3><form id="touchForm"><fieldset disabled>
           <label class="check"><input type="checkbox" id="touchEnabled">啟用放開亮燈</label>
           <div class="inputs"><label>觸碰降幅（%）<input type="number" id="drop" min="5" max="75" required></label><label>亮燈時間（秒）<input type="number" id="seconds" min="1" max="60" required></label></div>
-          <p>儲存時先放開感應片以建立基準。每次確認放開後，警示燈會重新計時。</p>
+          <p>觸碰與放開共用此降幅門檻，越過門檻即更新狀態；確認放開後警示燈重新計時。未觸碰時基準會持續緩慢追蹤，不需每小時重新校正。</p>
           <button class="primary">儲存警示設定</button>
         </fieldset></form></article>
       </section>
@@ -91,7 +91,9 @@
         <label>低電門檻（0–100%）<input id="batteryThreshold" type="number" min="0" max="100" step="1" required></label>
         <button id="saveBatteryThreshold">儲存低電門檻</button>
         <p>僅在校準且讀值有效時生效：達門檻會拒絕關鎖；已上鎖持續 10 秒後請求開鎖，並暫停音效。門檻越高，越容易達到低電條件。</p>
-        <button id="economy">切換省電取樣</button></article>
+        <label>待機模式<select id="powerMode"><option value="0">一般</option><option value="1">Modem Sleep</option></select></label>
+        <button id="savePowerMode">儲存待機模式</button>
+        <p>Modem Sleep 保留 BLE 廣播與連線；BLE 連線期間暫停省電並恢復一般運作。此模式使用 CPU 動態降頻與較低頻率輪詢，不進入 Light Sleep。</p></article>
       </section>
       <section id="logs" hidden>
         <div class="title"><small>LittleFS ／ 循環紀錄</small><h2>Log 系統</h2></div>

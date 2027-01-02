@@ -99,7 +99,7 @@ static void dispatch(bk_session_t *s, bk_emit_fn emit)
         !strcmp(r.cmd,"audio_select") || !strcmp(r.cmd,"audio_preview") ||
         !strcmp(r.cmd,"log_list") || !strcmp(r.cmd,"log_enable") ||
         !strcmp(r.cmd,"set_volume") || !strcmp(r.cmd,"set_tilt_volume") ||
-        !strcmp(r.cmd,"set_economy") || !strcmp(r.cmd,"set_battery") ||
+        !strcmp(r.cmd,"set_power_mode") || !strcmp(r.cmd,"set_battery") ||
         !strcmp(r.cmd,"set_battery_threshold") ||
         !strcmp(r.cmd,"set_keyless") ||
         !strcmp(r.cmd,"set_auto_lock") ||

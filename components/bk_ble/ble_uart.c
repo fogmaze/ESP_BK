@@ -567,6 +567,7 @@ static void on_sync(void)
 {
     ESP_ERROR_CHECK(ble_hs_util_ensure_addr(0));
     ESP_ERROR_CHECK(ble_hs_id_infer_auto(0, &address_type));
+    demo_set_ble_stack_ready();
     advertise();
 }
 

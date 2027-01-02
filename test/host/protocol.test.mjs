@@ -43,16 +43,18 @@ test('byte-wise UTF-8', () => {
 test('settings reach the handler and a repeated stop remains available', () => {
     const result = run(bin, cmd(1,'set_touch',{topic:'1_20_10'}),
         cmd(2,'set_latch',{topic:'1_88_103'}), cmd(3,'set_travel_timeout',{topic:'2500'}),
-        cmd(4,'set_battery_threshold',{topic:'15'}), cmd(5,'set_keyless',{topic:'1'}),
-        cmd(6,'set_auto_lock',{topic:'1'}), cmd(7,'demo_stop'), cmd(4,'demo_state'));
+        cmd(4,'set_power_mode',{topic:'1'}), cmd(5,'set_battery_threshold',{topic:'15'}),
+        cmd(6,'set_keyless',{topic:'1'}), cmd(7,'set_auto_lock',{topic:'1'}),
+        cmd(8,'demo_stop'), cmd(4,'demo_state'));
     assert.deepEqual(result[0].data,{cmd:'set_touch',topic:'1_20_10'});
     assert.deepEqual(result[1].data,{cmd:'set_latch',topic:'1_88_103'});
     assert.deepEqual(result[2].data,{cmd:'set_travel_timeout',topic:'2500'});
-    assert.deepEqual(result[3].data,{cmd:'set_battery_threshold',topic:'15'});
-    assert.deepEqual(result[4].data,{cmd:'set_keyless',topic:'1'});
-    assert.deepEqual(result[5].data,{cmd:'set_auto_lock',topic:'1'});
-    assert.equal(result[6].ok,true);
-    assert.equal(result[7].error,'duplicate_id');
+    assert.deepEqual(result[3].data,{cmd:'set_power_mode',topic:'1'});
+    assert.deepEqual(result[4].data,{cmd:'set_battery_threshold',topic:'15'});
+    assert.deepEqual(result[5].data,{cmd:'set_keyless',topic:'1'});
+    assert.deepEqual(result[6].data,{cmd:'set_auto_lock',topic:'1'});
+    assert.equal(result[7].ok,true);
+    assert.equal(result[8].error,'duplicate_id');
 });
 
 test('Web Bluetooth adapter exchanges real C frames over a fake 20-byte GATT link', async t => {

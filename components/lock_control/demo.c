@@ -71,6 +71,8 @@ static void sample(demo_t *d, enum position raw, int64_t now)
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_bt.h"
+#include "esp_pm.h"
 #include "board_pins.h"
 #include "driver/gpio.h"
 
@@ -81,9 +83,16 @@ static void sample(demo_t *d, enum position raw, int64_t now)
 #include "driver/touch_sens.h"
 #include "features.h"
 #include "nvs.h"
+#include <stdatomic.h>
 static feature_config_t touch_config = {0, 20, 10}, latch_config = {0, 88, 103};
 static touch_state_t touch_state;
 static nvs_handle_t settings;
+static TaskHandle_t control_task;
+static atomic_bool ble_stack_ready;
+static esp_pm_lock_handle_t mechanism_pm_lock;
+static bool mechanism_lock_held;
+static int configured_power_mode = -1;
+static int configured_bt_power_mode = -1;
 
 static void schedule_restart(void *unused)
 {
@@ -134,6 +143,12 @@ static demo_t demo = { .raw=UNKNOWN, .position=UNKNOWN };
 
 #include "bench.inc"
 
+void demo_set_ble_stack_ready(void)
+{
+    atomic_store(&ble_stack_ready, true);
+    if (control_task) xTaskNotifyGive(control_task);
+}
+
 void demo_set_ble_connection(bool connected)
 {
 #ifdef ESP_PLATFORM
@@ -154,6 +169,8 @@ void demo_set_ble_connection(bool connected)
     }
 #ifdef ESP_PLATFORM
     xSemaphoreGive(mux);
+    accessories_set_ble_connection(connected);
+    if (control_task) xTaskNotifyGive(control_task);
 #endif
 }
 
@@ -249,7 +266,7 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
     else if (moving() && strcmp(cmd,"demo_state")) err="mechanism_busy";
     else if (!strncmp(cmd,"audio_",6) || !strncmp(cmd,"log_",4) ||
              !strcmp(cmd,"set_volume") ||
-             !strcmp(cmd,"set_tilt_volume") || !strcmp(cmd,"set_economy") ||
+             !strcmp(cmd,"set_tilt_volume") || !strcmp(cmd,"set_power_mode") ||
              !strcmp(cmd,"set_battery") || !strcmp(cmd,"set_battery_threshold")) {
         if (demo.pwm) err="stop_pwm_first";
         else {
@@ -349,13 +366,15 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
         snprintf(count, sizeof(count), "%lu", (unsigned long)raw);
     snprintf(data, capacity,
         "{"
-        "\"phase\":\"%s\",\"adc\":%d,\"mv\":%d,\"pct\":%d,\"battery_threshold\":%d,\"eco\":%d,\"volume\":%d,\"tilt_volume\":%d,"
+        "\"phase\":\"%s\",\"adc\":%d,\"mv\":%d,\"pct\":%d,\"battery_threshold\":%d,\"power_mode\":%d,\"power_policy_active\":%s,\"volume\":%d,\"tilt_volume\":%d,"
         "\"keyless_enabled\":%s,\"keyless_state\":\"%s\","
         "\"auto_lock_enabled\":%s,"
         "\"travel_timeout\":%lu,\"touch_cfg\":[%u,%u,%u],\"latch_cfg\":[%u,%u,%u],\"baseline\":%.0f,\"touch_active\":%s,\"warning_led\":%s,"
         "\"touch_raw\":%s,\"angle\":%d,\"pwm\":%s,\"limit_open\":%s,\"limit_closed\":%s,\"tilt\":%s,\"fault\":\"%s\"}",
         state_name,battery_raw(),battery_mv(),battery_percent(),battery_threshold_percent(),
-        economy_enabled(),audio_volume(),audio_tilt_volume(),
+        accessories_power_mode(),
+        accessories_power_mode() == 1 && !ble_connected ? "true" : "false",
+        audio_volume(),audio_tilt_volume(),
         keyless_enabled ? "true" : "false",
         keyless_stage == KEYLESS_DISABLED ? "disabled" :
             keyless_stage == KEYLESS_ARMED ? "armed" : "wait_leave",
@@ -372,6 +391,34 @@ const char *demo_request(const char *cmd, const char *topic, char *data, size_t 
 }
 
 static void wake_demo(void *task) { xTaskNotifyGive((TaskHandle_t)task); }
+
+static void apply_power_policy(int mode, bool mechanism_active)
+{
+    if (configured_power_mode != mode) {
+        esp_pm_config_t config = {
+            .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+            .min_freq_mhz = mode ? 80 : CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+            .light_sleep_enable = false,
+        };
+        ESP_ERROR_CHECK(esp_pm_configure(&config));
+        configured_power_mode = mode;
+    }
+
+    if (atomic_load(&ble_stack_ready) && configured_bt_power_mode != mode) {
+        esp_err_t err = mode ? esp_bt_sleep_enable() : esp_bt_sleep_disable();
+        ESP_ERROR_CHECK(err);
+        configured_bt_power_mode = mode;
+    }
+
+    bool lock_needed = mode && mechanism_active;
+    if (lock_needed && !mechanism_lock_held) {
+        ESP_ERROR_CHECK(esp_pm_lock_acquire(mechanism_pm_lock));
+        mechanism_lock_held = true;
+    } else if (!lock_needed && mechanism_lock_held) {
+        ESP_ERROR_CHECK(esp_pm_lock_release(mechanism_pm_lock));
+        mechanism_lock_held = false;
+    }
+}
 
 static void control_demo(void *unused)
 {
@@ -405,7 +452,10 @@ static void control_demo(void *unused)
             if (raw && was_active != touch_state.active)
                 accessories_log_event(BK_LOG_TOUCH, touch_state.active ? 1 : 0);
         }
-        unsigned next_period=economy_enabled() && !demo.pwm && !moving() ? 10000 : 1000;
+        int selected_power_mode = accessories_power_mode();
+        int effective_power_mode = selected_power_mode == 1 && !ble_connected ? 1 : 0;
+        bool mechanism_active = demo.pwm || moving();
+        unsigned next_period=effective_power_mode && !mechanism_active ? 10000 : 1000;
         bool light = touch_state.light_until > now;
         accessories_set_log_write_safe(!moving() && !demo.pwm);
         static int previous_phase = -1;
@@ -420,6 +470,7 @@ static void control_demo(void *unused)
                 accessories_log_event(BK_LOG_ERROR, log_error_code(demo.fault));
         }
         xSemaphoreGive(mux);
+        apply_power_policy(effective_power_mode, mechanism_active);
         if (next_period!=period_us) {
             ESP_ERROR_CHECK(esp_timer_restart(timer,next_period));
             period_us=next_period;
@@ -475,6 +526,9 @@ void demo_start(void)
         .pull_down_en = GPIO_PULLDOWN_ENABLE
     };
     ESP_ERROR_CHECK(gpio_config(&led));
-    ESP_ERROR_CHECK(xTaskCreate(control_demo, "demo_motor", 4096, NULL, 10, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+    ESP_ERROR_CHECK(esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "mechanism",
+                                       &mechanism_pm_lock));
+    ESP_ERROR_CHECK(xTaskCreate(control_demo, "demo_motor", 4096, NULL, 10,
+                                &control_task) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }
 #endif

@@ -12,18 +12,13 @@ int main(void)
     assert(parse_config(true, "1_20_10", &c));
     touch_state_t s = {0};
     update_touch(&s, c, 1000, 0);
-    update_touch(&s, c, 750, 20);
-    update_touch(&s, c, 1000, 40);
-    assert(!s.active && !s.light_until);
-    for (int cycle = 1; cycle <= 2; cycle++) {
-        int start = 1000 * cycle;
-        for (int i = 0; i < 3; i++) update_touch(&s, c, 700, start + 20*i);
-        assert(s.active && s.light_until == (cycle == 1 ? 0 : 11100));
-        update_touch(&s, c, 850, start + 50);
-        assert(s.active);
-        for (int i = 0; i < 3; i++) update_touch(&s, c, 1000, start + 60 + 20*i);
-        assert(!s.active && s.light_until == start + 10100);
-    }
+    update_touch(&s, c, 790, 20);
+    assert(s.active);
+    update_touch(&s, c, 850, 40);
+    assert(!s.active && s.light_until == 10040);
+    double baseline = s.baseline;
+    update_touch(&s, c, 900, 60);
+    assert(s.baseline < baseline && s.baseline > 900);
     update_touch(&s, c, 0, 3000);
     assert(!s.active && !s.light_until && !s.baseline);
     c.enabled = 0;

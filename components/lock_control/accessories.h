@@ -10,6 +10,7 @@ int battery_percent(void);
 int battery_mv(void);
 int battery_raw(void);
 int battery_threshold_percent(void);
-bool economy_enabled(void);
+int accessories_power_mode(void);
+void accessories_set_ble_connection(bool connected);
 int audio_volume(void);
 int audio_tilt_volume(void);

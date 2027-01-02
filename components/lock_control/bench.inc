@@ -287,9 +287,10 @@ static void operator_inputs(int64_t now)
     static enum position gesture_origin=UNKNOWN;
     if (demo.raw==CLOSED) reached_open=false;
     bool at_open=demo.raw==OPEN || (demo.raw==CLEAR && reached_open);
-    bool opening_input=!at_open &&(phase==LOCKED || phase==IDLE) && (demo.raw==CLOSED || demo.raw==CLEAR);
+    bool opening_input=!at_open && phase==IDLE && (demo.raw==CLOSED || demo.raw==CLEAR);
+    bool locked_input=phase==LOCKED && (demo.raw==CLOSED || demo.raw==CLEAR);
     if (demo.fault || demo.pwm || moving() || gesture_origin!=demo.raw ||
-        (!at_open && !opening_input)) {
+        (!at_open && !opening_input && !locked_input)) {
         gesture_origin=demo.raw;
         ready=waiting=held=false;
         horn_until=0;
@@ -309,12 +310,14 @@ static void operator_inputs(int64_t now)
             else if (held) held=waiting=false;
             else if (waiting) {
                 waiting=false;
-                BK_LOG_RECORD(BK_LOG_BUTTON, opening_input ? 4 : 3);
-                if (opening_input && latch_config.enabled && now-demo.changed>=DEBOUNCE_MS) {
-                    local_motion=true;
-                    BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 4);
-                    begin_unlock(demo.raw);
-                } else if (!opening_input) request_close(now,true);
+                BK_LOG_RECORD(BK_LOG_BUTTON, locked_input ? 5 : opening_input ? 4 : 3);
+                if (!locked_input) {
+                    if (opening_input && latch_config.enabled && now-demo.changed>=DEBOUNCE_MS) {
+                        local_motion=true;
+                        BK_LOG_RECORD(BK_LOG_LOCK_REQUEST, 4);
+                        begin_unlock(demo.raw);
+                    } else if (!opening_input) request_close(now,true);
+                }
             } else { waiting=true; window=now+250; }
         }
         if (!held && pressed && ready && raw && now-down>=150) {
